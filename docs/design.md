@@ -1297,7 +1297,7 @@ the *grants* are namespace-local and the operator **never holds the rules** (the
 
 | ServiceAccount | Rules | Used by |
 |---|---|---|
-| `<city>-supervisor` | `pods`: `get, list, create, delete`; `pods/exec`: `create`; `leases`: `get, update` in the namespace; `configmaps`: `get, list, watch` in the namespace (its own desired-state map and seed `configMap` sources); nothing on Secrets (the kubelet mounts them); **nothing on `persistentvolumeclaims`** (the operator creates the mayors' claims; the provider only names them in a Pod spec) | the supervisor Pod |
+| `<city>-supervisor` | `pods`: `get, list, watch, create, delete` (`watch` holds the provider's pod informer); `pods/exec`: `create`; `leases`: `get, update` in the namespace; `configmaps`: `get, list, watch` in the namespace (its own desired-state map and seed `configMap` sources); nothing on Secrets (the kubelet mounts them); **nothing on `persistentvolumeclaims`** (the operator creates the mayors' claims; the provider only names them in a Pod spec) | the supervisor Pod |
 | `<city>-agent` | **none**, and `automountServiceAccountToken: false` **set on the ServiceAccount itself**, so the Pods the provider builds do not mount a token (the provider never disables it, `pod.go:645`) | agent Pods and the mayors' Pods |
 | `<dolt>-provisioner` | `secrets`: `get, create, update, patch` in the namespace | provisioner and bootstrap Jobs ([§7.2](#72-databases-and-accounts-per-city)) |
 | `<dolt>` | none | the Dolt Pods |
