@@ -90,15 +90,15 @@ func TestSeedOnce(t *testing.T) {
 	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) || !exists(filepath.Join(e.cfg.CityDir, "city.toml")) {
 		t.Fatal("marker or city directory missing after the seed")
 	}
-	if countLines(e.dir, "calls", "git ") != 1 || countLines(e.dir, "calls", "gc init") != 1 {
-		t.Fatalf("calls after the first seed:\n%s", readFile(e.dir, "calls"))
+	if countLines(e.dir, "calls", "git ") != 1 || countLines(e.dir, "calls", "gc init") != 2 {
+		t.Fatalf("calls after the first seed (one clone, two gc init passes):\n%s", readFile(e.dir, "calls"))
 	}
 	// The Pod restarts: a new agent, the same volume.
 	e.fresh()
 	if err := e.steps.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if countLines(e.dir, "calls", "git ") != 1 || countLines(e.dir, "calls", "gc init") != 1 {
+	if countLines(e.dir, "calls", "git ") != 1 || countLines(e.dir, "calls", "gc init") != 2 {
 		t.Fatalf("the second run seeded again:\n%s", readFile(e.dir, "calls"))
 	}
 	if !strings.Contains(e.logText(), "already seeded") {
@@ -106,26 +106,84 @@ func TestSeedOnce(t *testing.T) {
 	}
 }
 
-func TestSeedPassesTheExpectedFlagsToGCInit(t *testing.T) {
+// initLines returns the `gc init` lines the fake recorded, in order.
+func initLines(dir string) []string {
+	var out []string
+	for _, l := range strings.Split(readFile(dir, "calls"), "\n") {
+		if strings.HasPrefix(l, "gc init") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// databaseID returns the identity the fake registry holds for a database.
+func databaseID(t *testing.T, dir, name string) string {
+	t.Helper()
+	id, ok := fakeDatabases(dir)[name]
+	if !ok {
+		t.Fatalf("the fake registry has no database %q:\n%s", name, readFile(dir, "databases"))
+	}
+	return id
+}
+
+func TestSeedRunsTwoPassesWithTheExpectedFlags(t *testing.T) {
 	e := newStepsEnv(t, nil)
 	if err := e.steps.Seed(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var initLine string
-	for _, l := range strings.Split(readFile(e.dir, "calls"), "\n") {
-		if strings.HasPrefix(l, "gc init") {
-			initLine = l
+	lines := initLines(e.dir)
+	if len(lines) != 2 {
+		t.Fatalf("want two gc init passes, got %d:\n%s", len(lines), readFile(e.dir, "calls"))
+	}
+	repo := filepath.Join(e.cfg.SeedTmpDir, "repo")
+	work := filepath.Join(e.cfg.SeedTmpDir, "first-pass")
+	endpoint := []string{
+		"--name example-city", "--skip-provider-readiness", "--no-start",
+		"--dolt-host dolt.example.svc", "--dolt-port 3307", "--dolt-database example_city",
+	}
+
+	// Pass 1: the selector, into a work directory under SeedTmpDir, never the city.
+	if work == e.cfg.CityDir || filepath.Dir(work) != e.cfg.SeedTmpDir {
+		t.Fatalf("test setup: the work directory %s must sit directly under SeedTmpDir", work)
+	}
+	for _, want := range append([]string{
+		"--from " + repo + " " + work + " ",
+		"--beads-target external", "--beads-transport direct",
+	}, endpoint...) {
+		if !strings.Contains(lines[0]+" ", want) {
+			t.Errorf("first pass lacks %q:\n%s", want, lines[0])
 		}
 	}
-	for _, want := range []string{
-		"--from " + filepath.Join(e.cfg.SeedTmpDir, "repo") + " " + e.cfg.CityDir,
-		"--name example-city", "--skip-provider-readiness", "--no-start",
-		"--beads-target external", "--beads-transport direct",
-		"--dolt-host dolt.example.svc", "--dolt-port 3307", "--dolt-database example_city",
-	} {
-		if !strings.Contains(initLine, want) {
-			t.Errorf("gc init line lacks %q:\n%s", want, initLine)
+	if strings.Contains(lines[0], e.cfg.CityDir) || strings.Contains(lines[0], "--dolt-project-id") {
+		t.Errorf("the first pass must not touch the city directory nor carry an identity:\n%s", lines[0])
+	}
+
+	// Pass 2: the city directory, the identity the first pass created, no selector.
+	id := databaseID(t, e.dir, "example_city")
+	for _, want := range append([]string{
+		"--from " + repo + " " + e.cfg.CityDir + " ",
+		"--dolt-project-id " + id,
+	}, endpoint...) {
+		if !strings.Contains(lines[1]+" ", want) {
+			t.Errorf("second pass lacks %q:\n%s", want, lines[1])
 		}
+	}
+	for _, banned := range []string{"--beads-target", "--beads-transport"} {
+		if strings.Contains(lines[1], banned) {
+			t.Errorf("the second pass must not carry %s:\n%s", banned, lines[1])
+		}
+	}
+	if strings.HasSuffix(strings.TrimSpace(lines[1]), "--dolt-project-id") || !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+		t.Errorf("the second pass must end with the identity:\n%s", lines[1])
+	}
+
+	// The result is a canonical city and one database.
+	if !strings.Contains(readFile(e.cfg.CityDir, ".beads/config.yaml"), "gc.endpoint_origin: city_canonical") {
+		t.Errorf("the city has no canonical endpoint")
+	}
+	if got := strings.Fields(readFile(e.dir, "created")); len(got) != 1 {
+		t.Errorf("databases created = %v, want one", got)
 	}
 	if gitLine := firstWith(readFile(e.dir, "calls"), "git "); !strings.Contains(gitLine, "clone --depth 1 --branch main -- https://git.example.com/team/example-city.git") {
 		t.Errorf("unexpected clone line: %s", gitLine)
@@ -149,8 +207,14 @@ func TestSeedFromASubdirectory(t *testing.T) {
 	if err := e.steps.Seed(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(readFile(e.dir, "calls"), "--from "+filepath.Join(e.cfg.SeedTmpDir, "repo", "city")+" ") {
-		t.Fatalf("gc init did not get the subdirectory:\n%s", readFile(e.dir, "calls"))
+	lines := initLines(e.dir)
+	if len(lines) != 2 {
+		t.Fatalf("want two gc init passes:\n%s", readFile(e.dir, "calls"))
+	}
+	for i, l := range lines {
+		if !strings.Contains(l, "--from "+filepath.Join(e.cfg.SeedTmpDir, "repo", "city")+" ") {
+			t.Fatalf("pass %d did not get the subdirectory:\n%s", i+1, l)
+		}
 	}
 	e.cfg.GitPath = "missing"
 	e.steps.cfg = e.cfg
@@ -162,9 +226,11 @@ func TestSeedFromASubdirectory(t *testing.T) {
 }
 
 func TestSeedInterruptedIsRedone(t *testing.T) {
-	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL": "1"})
+	// Pass 2 is the one that writes into the city directory, so it is the one
+	// that leaves debris there.
+	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL_PASS": "2"})
 	ctx := context.Background()
-	// First attempt: gc init dies half-way and leaves a file behind.
+	// First attempt: the second gc init dies half-way and leaves a file behind.
 	if err := e.steps.Seed(ctx); err == nil {
 		t.Fatal("the seed must fail when gc init fails")
 	}
@@ -175,7 +241,7 @@ func TestSeedInterruptedIsRedone(t *testing.T) {
 		t.Fatal("test setup: the fake should have left debris")
 	}
 	// Second attempt works: the debris is removed first.
-	t.Setenv("FAKE_GC_INIT_FAIL", "0")
+	t.Setenv("FAKE_GC_INIT_FAIL_PASS", "0")
 	e.fresh()
 	if err := e.steps.Seed(ctx); err != nil {
 		t.Fatal(err)
@@ -185,6 +251,170 @@ func TestSeedInterruptedIsRedone(t *testing.T) {
 	}
 	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
 		t.Fatal("no marker after the successful retry")
+	}
+}
+
+// seedFails runs one seed that must fail and checks what every failed seed
+// has in common: no marker, no work directory left for the supervisor to find.
+func seedFails(t *testing.T, e *stepsEnv) error {
+	t.Helper()
+	err := e.steps.Seed(context.Background())
+	if err == nil {
+		t.Fatal("the seed must fail")
+	}
+	if exists(filepath.Join(e.cfg.StateDir, "seeded")) {
+		t.Fatal("no marker may be written after a failed seed")
+	}
+	if exists(e.cfg.SeedTmpDir) {
+		t.Fatalf("the scratch directory is still there after a failed seed:\n%s", e.cfg.SeedTmpDir)
+	}
+	return err
+}
+
+func TestSeedFirstPassFailure(t *testing.T) {
+	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL_PASS": "1"})
+	err := seedFails(t, e)
+	if err.Error() != "gc init (first pass) exited with code 1" {
+		t.Fatalf("err = %v", err)
+	}
+	if n := len(initLines(e.dir)); n != 1 {
+		t.Fatalf("a failed first pass must not be followed by a second: %d gc init lines\n%s", n, readFile(e.dir, "calls"))
+	}
+	// The debris of pass 1 went into the work directory, not into the city.
+	if exists(filepath.Join(e.cfg.CityDir, "half-written")) {
+		t.Fatal("the first pass wrote into the city directory")
+	}
+}
+
+func TestSeedIdentityReadFailures(t *testing.T) {
+	for mode, want := range map[string]string{
+		"missing": "the first gc init left no database identity",
+		"bad":     "the first gc init left an unreadable database identity",
+		"empty":   "the first gc init left an empty database identity",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			e := newStepsEnv(t, map[string]string{"FAKE_GC_METADATA": mode})
+			err := seedFails(t, e)
+			if err.Error() != want {
+				t.Fatalf("err = %q, want %q", err, want)
+			}
+			if n := len(initLines(e.dir)); n != 1 {
+				t.Fatalf("no second pass without an identity: %d gc init lines", n)
+			}
+			// The status gets neither the path nor what the file holds; the log keeps the detail.
+			for _, leak := range []string{e.cfg.SeedTmpDir, "metadata.json", "not json", "invalid character"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("the error carries %q: %v", leak, err)
+				}
+			}
+			if !strings.Contains(e.logText(), "first pass identity") {
+				t.Errorf("the log does not say what went wrong:\n%s", e.logText())
+			}
+		})
+	}
+}
+
+func TestSeedSecondPassFailure(t *testing.T) {
+	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL_PASS": "2"})
+	err := seedFails(t, e)
+	if err.Error() != "gc init (second pass) exited with code 1" {
+		t.Fatalf("err = %v", err)
+	}
+	if n := len(initLines(e.dir)); n != 2 {
+		t.Fatalf("want both passes to have run: %d gc init lines", n)
+	}
+	if !exists(filepath.Join(e.cfg.CityDir, "half-written")) {
+		t.Fatal("test setup: the fake should have left debris in the city directory")
+	}
+	// The next attempt, with a healthy gc, completes: the debris is gone, the
+	// marker is there, and the database was created once only.
+	t.Setenv("FAKE_GC_INIT_FAIL_PASS", "0")
+	e.fresh()
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(e.cfg.CityDir, "half-written")) {
+		t.Fatal("the debris of the failed second pass is still there")
+	}
+	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
+		t.Fatal("no marker after the successful retry")
+	}
+	if got := strings.Fields(readFile(e.dir, "created")); len(got) != 1 {
+		t.Fatalf("databases created = %v, want one", got)
+	}
+}
+
+// A seed killed between the passes (or during the second) leaves the database
+// and no marker. The replay runs both passes again; the first adopts the
+// database and reports its own identity, so there is still one database, one
+// identity, and the second pass gets that identity.
+func TestSeedReplayAfterInterruptionBetweenPasses(t *testing.T) {
+	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL_PASS": "2"})
+	seedFails(t, e)
+	id := databaseID(t, e.dir, "example_city")
+	t.Setenv("FAKE_GC_INIT_FAIL_PASS", "0")
+	e.fresh()
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := initLines(e.dir)
+	if len(lines) != 4 {
+		t.Fatalf("want two passes, then two again: %d gc init lines\n%s", len(lines), readFile(e.dir, "calls"))
+	}
+	if !strings.Contains(lines[2], "--beads-target external") {
+		t.Errorf("the replay must start again from the first pass:\n%s", lines[2])
+	}
+	if !strings.HasSuffix(lines[3], "--dolt-project-id "+id) {
+		t.Errorf("the replayed second pass must carry the original identity %s:\n%s", id, lines[3])
+	}
+	if dbs := fakeDatabases(e.dir); len(dbs) != 1 || dbs["example_city"] != id {
+		t.Errorf("databases = %v, want the one original", dbs)
+	}
+	if got := strings.Fields(readFile(e.dir, "created")); len(got) != 1 {
+		t.Errorf("databases created = %v, want one", got)
+	}
+	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
+		t.Error("no marker after the replay")
+	}
+}
+
+// A database that exists before the first seed (a City deleted and created
+// again over its kept database) is adopted with the identity it has.
+func TestSeedAdoptsAnExistingDatabase(t *testing.T) {
+	e := newStepsEnv(t, nil)
+	if err := os.WriteFile(filepath.Join(e.dir, "databases"), []byte("example_city prj-kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := initLines(e.dir)
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id prj-kept") {
+		t.Fatalf("the second pass must carry the identity of the kept database:\n%s", readFile(e.dir, "calls"))
+	}
+	if readFile(e.dir, "created") != "" {
+		t.Fatalf("a database was created over the kept one: %s", readFile(e.dir, "created"))
+	}
+}
+
+// The supervisor registers whatever it finds in the city directory: the work
+// directory must be gone when the seed ends, and must never be the city.
+func TestSeedLeavesNoWorkDirectory(t *testing.T) {
+	e := newStepsEnv(t, nil)
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(e.cfg.SeedTmpDir) {
+		t.Fatalf("the scratch directory survived a successful seed")
+	}
+	for _, f := range []string{"city.toml", ".gc"} {
+		if !exists(filepath.Join(e.cfg.CityDir, f)) {
+			t.Errorf("the city directory has no %s", f)
+		}
+	}
+	// None of the pass-1 files (its metadata) reached the city directory.
+	if exists(filepath.Join(e.cfg.CityDir, ".beads", "metadata.json")) {
+		t.Errorf("the city holds the metadata of the first pass")
 	}
 }
 
