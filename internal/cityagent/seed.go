@@ -103,9 +103,12 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 	//     database and its identity, but the store it leaves is owned by bd,
 	//     and gc runs the city on its fork-per-operation fallback.
 	//   - Without the selector, gc writes the canonical endpoint
-	//     (gc.endpoint_origin: city_canonical) and verifies the store, but it
-	//     only adopts a database that exists and is given its identity
-	//     (--dolt-project-id); it creates neither.
+	//     (gc.endpoint_origin: city_canonical), but it only adopts a database
+	//     that exists and is given its identity (--dolt-project-id); it creates
+	//     neither, and gc init itself checks neither the database nor the
+	//     identity (it exits 0 with a missing database or a wrong identity;
+	//     only gc doctor --check beads-store fails). The identity read from
+	//     pass 1 is the seed's only guard.
 	//
 	// So pass 1 is the selector form, into a work directory under SeedTmpDir
 	// (never the city directory, so the supervisor never sees it): it creates

@@ -246,6 +246,10 @@ func fakeDatabases(dir string) map[string]string {
 	return dbs
 }
 
+// firstPassOnly is a file the fake pass 1 writes into its .beads directory and
+// the fake pass 2 never does.
+const firstPassOnly = "first-pass-only"
+
 // fakeInitPass1 creates the database, or adopts an existing one with its own
 // identity (what the real gc does, see hack/seed-store-proof.sh). A database
 // created is also written to "created", so that a test can tell a database
@@ -266,6 +270,9 @@ func fakeInitPass1(dir string, args []string, dest string, cityToml []byte) int 
 	_ = os.MkdirAll(filepath.Join(dest, ".gc"), 0o755)
 	_ = os.MkdirAll(filepath.Join(dest, ".beads"), 0o755)
 	_ = os.WriteFile(filepath.Join(dest, "city.toml"), cityToml, 0o644)
+	// A file only pass 1 writes: a test that finds it in the city knows the
+	// work directory leaked into it.
+	_ = os.WriteFile(filepath.Join(dest, ".beads", firstPassOnly), nil, 0o644)
 	meta := filepath.Join(dest, ".beads", "metadata.json")
 	switch os.Getenv("FAKE_GC_METADATA") {
 	case "missing":

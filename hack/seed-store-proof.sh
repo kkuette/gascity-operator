@@ -192,6 +192,26 @@ d=$(doctor "$BCITY"); printf '%s\n' "$d" | sed 's/^/  /'
 expect_contains "$d" "BdStore fallback" "before: BdStore fallback"
 echo "(outside a git repository the named gate is bd_context_agreement; inside one it is identity_match)"
 
+case_ "re-seed over the kept database: the city of the current form is deleted, the database (example_city1) is not"
+BID=$(db_identity example_city1 | tr -d '[:space:]')
+rm -rf "$BCITY"
+mkdir -p "$SEEDTMP"
+RWORK="$SEEDTMP/reseed-first-pass"
+out=$(pass1 "$RWORK" example_city1) || { printf '%s\n' "$out" >&2; fail "pass 1 on the database of the current form failed"; }
+printf '%s\n' "$out" | tail -n 2
+RID=$(project_id_in "$RWORK")
+[ -n "$RID" ] || fail "pass 1 on the kept database left no project_id"
+echo "project_id reported by pass 1 on the kept database: $RID"
+expect_contains "$BID" "$RID" "pass 1 reports the identity the kept database already had"
+out=$(pass2 "$BCITY" example_city1 "$RID") || { printf '%s\n' "$out" >&2; fail "pass 2 on the kept database failed"; }
+printf '%s\n' "$out" | tail -n 1
+d=$(doctor "$BCITY"); printf '%s\n' "$d" | sed 's/^/  /'
+expect_contains "$d" "store accessible" "re-seed over the kept database: store accessible"
+expect_lacks "$d" "BdStore fallback" "re-seed over the kept database: no BdStore fallback"
+[ "$(db_count example_city1)" = 1 ] || fail "the re-seed duplicated the database"
+expect_contains "$(db_identity example_city1)" "$RID" "the kept database still has its one identity"
+rm -rf "$SEEDTMP"
+
 # ------------------------------------------------------------- the replays
 case_ "replay A: seed interrupted after the database was created (pass 1 again, fresh work directory, same database)"
 rm -rf "$SEEDTMP"; mkdir -p "$SEEDTMP"

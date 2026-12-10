@@ -345,8 +345,12 @@ database itself: if `gc doctor --check beads-store` does not report `store acces
 the log of both passes.
 
 A city seeded by an older operator (one `gc init` with the two `--beads-*` flags into the city directory) stays on
-the fallback: it cannot be converted in place (`gc beads city use-external` refuses it). Seed it again with a new
-`dolt.database`, or after its database is dropped.
+the fallback: it cannot be converted in place (`gc beads city use-external` refuses it). It has to be seeded again,
+and the seed runs only when the marker is absent: changing `dolt.database` on the existing `City` seeds nothing. Delete
+the `City` **and its claim** (`data-<city>-0`, section 7, "Delete a `City`"), then create it again. With the same
+`dolt.database` the first pass adopts the database the older seed made, with its identity, and keeps every bead
+(`hack/seed-store-proof.sh`, "re-seed over the kept database": `store accessible`, one database, one identity). A new
+`dolt.database` leaves the beads in the old database, which nothing uses any more; dropping the database first loses them.
 
 ### Letting another workload reach the city's API
 
@@ -618,7 +622,7 @@ kubectl -n example logs example-city-0 -c gc
 | the city does not open after a restart, `remote import ... is locked but not cached` in the log | the city imports from a real remote, and the cache (an `emptyDir`) is empty after the restart: run `gc import install` in the Pod, or import the pack by path (section 4, "The pack cache") |
 | `Failed`, reason `ReservedEnv` | `supervisor.env` sets a name the operator owns (the message lists them, never their values) |
 | `Seeding` for a long time, `lastError` set | `kubectl logs example-city-0 -c gc`: the clone or `gc init` output is there, and `lastError` names the step: `gc init (first pass)`, the identity read of the first pass, or `gc init (second pass)`. Private repository: `credentialsSecretRef`. `gc init --from` refuses some sources (a `city.toml` that reserves a bead prefix, for instance) |
-| `gc doctor --check beads-store` reports `BdStore fallback` | the city was seeded by an older operator, with a single `gc init`: the store works but `gc` cannot verify it, and it cannot be converted in place. Seed it again with a new `dolt.database`, or after its database is dropped (section 4, "What the seed does") |
+| `gc doctor --check beads-store` reports `BdStore fallback` | the city was seeded by an older operator, with a single `gc init`: the store works but `gc` cannot verify it, and it cannot be converted in place. Delete the `City` and its claim, then create it again with the same `dolt.database`: the seed adopts the database and keeps its beads. Changing `dolt.database` on the existing `City` seeds nothing, because the marker is still there (section 4, "What the seed does"; section 7, "Delete a `City`") |
 | `Degraded`, `lastError` "register failed" | `gc register` did not succeed and the supervisor does not list the city. The agent tries again every minute. Look at the log |
 | `Starting`, `SupervisorRunning` flips | `gc supervisor run` keeps exiting: the log has its reason (`gc` of `main` wants Dolt 2.6.0 or newer on the `PATH`, and a Dolt identity, which the agent sets) |
 | `Degraded`, `lastError` "another gc supervisor run holds the place: stopping it" | a `gc supervisor run` that is not the agent's child was found in the Pod (`gc register`, or any `gc` command, starts a detached one when it finds none, for instance while the supervisor is being stopped). The agent stops it (SIGTERM, then SIGKILL after `--stop-timeout`) and starts its own: the message goes by itself, `supervisorRestarts` does not count that. If it stays with "does not stop", the process is stuck: delete the Pod. In a healthy Pod there is one `gc supervisor run`, and its PID is `supervisorPid` on `/state` |

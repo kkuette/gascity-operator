@@ -1390,7 +1390,10 @@ running inside the supervisor Pod as the parent of `gc supervisor run`. It is
    under the seed's scratch space and creates the database and its identity; the
    second, into the city directory with `--dolt-host … --dolt-database …
    --dolt-project-id <that identity>` and no selector, adopts it and gives the city a
-   canonical endpoint that `gc doctor --check beads-store` can verify
+   canonical endpoint that `gc doctor --check beads-store` can verify (pass 2 itself
+   checks neither the database nor the identity: `gc init` exits 0 with a missing
+   database or a wrong identity, and only `gc doctor` fails, so the identity read of
+   the first pass is the seed's only guard)
    (`hack/seed-store-proof.sh` runs it against a throwaway Dolt). Which `gc`/`bd`
    sequence does it on an **existing** directory without interaction
    (`gc beads city use-external` or `bd init --server --external` plus

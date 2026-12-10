@@ -412,9 +412,9 @@ func TestSeedLeavesNoWorkDirectory(t *testing.T) {
 			t.Errorf("the city directory has no %s", f)
 		}
 	}
-	// None of the pass-1 files (its metadata) reached the city directory.
-	if exists(filepath.Join(e.cfg.CityDir, ".beads", "metadata.json")) {
-		t.Errorf("the city holds the metadata of the first pass")
+	// A file only the first pass writes did not reach the city directory.
+	if exists(filepath.Join(e.cfg.CityDir, ".beads", firstPassOnly)) {
+		t.Errorf("the city holds a file of the first pass")
 	}
 }
 
