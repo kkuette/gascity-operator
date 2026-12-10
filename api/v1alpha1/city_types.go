@@ -280,8 +280,9 @@ type K8sSessionSpec struct {
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 
 	// NodeSelector of the session Pods, passed to gc as GC_K8S_NODE_SELECTOR.
-	// Empty means supervisor.nodeSelector: the Pods mount the city volume,
-	// which is ReadWriteOnce by default, so they go where the supervisor is.
+	// Empty means supervisor.nodeSelector when the Pods mount a city volume
+	// that is not ReadWriteMany, so that they go where the supervisor is;
+	// otherwise empty means none.
 	// +optional
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
 
