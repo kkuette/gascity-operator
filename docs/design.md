@@ -1385,10 +1385,17 @@ running inside the supervisor Pod as the parent of `gc supervisor run`. It is
    the Dolt endpoint and **user** into `.beads/config.yaml`, and the database
    into `.beads/metadata.json`. The overlay **declares no other mayor**: the mayors
    by subject and by rig are the city's to add ([§9.2](#92-where-the-list-comes-from)).
-   Which `gc`/`bd` sequence produces that on a seeded directory without interaction
-   (`gc init --dolt-host … --dolt-user …` for a new city, `gc beads city use-external`
-   or `bd init --server --external` plus `gc rig add --adopt` for an existing one)
-   **is not established (U1, G14)**; stage 1 must prove one and the kind test names it.
+   For a **new** city the sequence is established: two `gc init` passes. The first,
+   with `--beads-target external --beads-transport direct`, runs in a work directory
+   under the seed's scratch space and creates the database and its identity; the
+   second, into the city directory with `--dolt-host … --dolt-database …
+   --dolt-project-id <that identity>` and no selector, adopts it and gives the city a
+   canonical endpoint that `gc doctor --check beads-store` can verify
+   (`hack/seed-store-proof.sh` runs it against a throwaway Dolt). Which `gc`/`bd`
+   sequence does it on an **existing** directory without interaction
+   (`gc beads city use-external` or `bd init --server --external` plus
+   `gc rig add --adopt`) **is not established (U1, G14)**; stage 1 must prove one
+   and the kind test names it.
 5. **Credentials.** It copies the key `password` of the city's `<city>-dolt` Secret into
    `<city>/.beads/.env` (`BEADS_DOLT_PASSWORD=…`, mode 0600, atomic rename) whenever it
    changes. The two files it writes after the seed (`.beads/.env` and, on a rebind,
