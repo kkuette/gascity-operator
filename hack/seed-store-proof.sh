@@ -86,7 +86,10 @@ sql() { run env DOLT_CLI_PASSWORD= dolt --host 127.0.0.1 --port "$PORT" --no-tls
 project_id_in() { jq -r '.project_id // empty' "$1/.beads/metadata.json"; }
 db_identity() { sql "SELECT value FROM \`$1\`.metadata WHERE \`key\`='_project_id'" | tail -n +2; }
 db_count() { sql "SHOW DATABASES" | grep -c "^$1\$" || true; }
-doctor() { (cd "$1" && run gc doctor --check beads-store </dev/null 2>&1) || true; }
+doctor() {
+  [ -d "$1" ] || fail "no directory $1 to run gc doctor in"
+  (cd "$1" && run gc doctor --check beads-store </dev/null 2>&1) || true
+}
 snapshot() { (cd "$1" && find . -mindepth 1 | LC_ALL=C sort); }
 tool_pids() { for n in gc bd dolt; do pgrep -x "$n" || true; done | LC_ALL=C sort; }
 
@@ -247,10 +250,14 @@ ok "replay B: still one database, one identity"
 case_ "pass 2 does not verify the identity or the database (so a wrong id is only seen by doctor)"
 out=$(pass2 "$CITIES/wrong-id" "$DB" 00000000-0000-0000-0000-000000000000) && rc=0 || rc=$?
 echo "pass 2 with a wrong --dolt-project-id: exit $rc"
+[ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; fail "pass 2 with a wrong identity exited $rc: the case below would prove nothing"; }
+[ -f "$CITIES/wrong-id/city.toml" ] || fail "pass 2 with a wrong identity exited 0 and made no city"
 d=$(doctor "$CITIES/wrong-id"); printf '%s\n' "$d" | tail -n 4 | sed 's/^/  /'
 expect_lacks "$d" "store accessible" "a wrong project_id is not 'store accessible' (doctor fails, init does not)"
 out=$(pass2 "$CITIES/no-database" example_city_missing "$ID") && rc=0 || rc=$?
 echo "pass 2 on a database that does not exist: exit $rc"
+[ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; fail "pass 2 on a missing database exited $rc: the case below would prove nothing"; }
+[ -f "$CITIES/no-database/city.toml" ] || fail "pass 2 on a missing database exited 0 and made no city"
 d=$(doctor "$CITIES/no-database"); printf '%s\n' "$d" | tail -n 3 | sed 's/^/  /'
 expect_lacks "$d" "store accessible" "a missing database is not 'store accessible'"
 [ "$(db_count example_city_missing)" = 0 ] || fail "pass 2 created a database"
