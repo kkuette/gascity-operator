@@ -54,7 +54,8 @@ import (
 //	                    1 or 2: only that pass of the seed fails this way (pass 1
 //	                    has the beads selector, pass 2 has --dolt-project-id)
 //	FAKE_GC_METADATA    pass 1 exits 0 but leaves DEST/.beads/metadata.json
-//	                    "missing", "bad" (not JSON) or "empty" (empty project_id)
+//	                    "missing", "bad" (not JSON), "empty" (empty project_id) or
+//	                    "invalid" (a project_id with characters outside an identifier)
 //
 // The fake also records, per `init` pass, the three variables gc reads in place
 // of its beads flags: "env" holds one line per pass, "pass N GC_BEADS_TARGET=...
@@ -192,6 +193,9 @@ func flagValue(args []string, name string) string {
 		if a == name && i+1 < len(args) {
 			return args[i+1]
 		}
+		if v, ok := strings.CutPrefix(a, name+"="); ok {
+			return v
+		}
 	}
 	return ""
 }
@@ -307,6 +311,8 @@ func fakeInitPass1(dir string, args []string, dest string, cityToml []byte) int 
 		_ = os.WriteFile(meta, []byte("{not json"), 0o644)
 	case "empty":
 		_ = os.WriteFile(meta, []byte(`{"database": "`+name+`", "project_id": ""}`), 0o644)
+	case "invalid":
+		_ = os.WriteFile(meta, []byte(`{"database": "`+name+`", "project_id": "prj x; --beads-target local"}`), 0o644)
 	default:
 		_ = os.WriteFile(meta, []byte(`{"database": "`+name+`", "project_id": "`+id+`"}`), 0o644)
 	}

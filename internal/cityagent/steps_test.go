@@ -163,7 +163,7 @@ func TestSeedRunsTwoPassesWithTheExpectedFlags(t *testing.T) {
 	id := databaseID(t, e.dir, "example_city")
 	for _, want := range append([]string{
 		"--from " + repo + " " + e.cfg.CityDir + " ",
-		"--dolt-project-id " + id,
+		"--dolt-project-id=" + id,
 	}, endpoint...) {
 		if !strings.Contains(lines[1]+" ", want) {
 			t.Errorf("second pass lacks %q:\n%s", want, lines[1])
@@ -174,7 +174,7 @@ func TestSeedRunsTwoPassesWithTheExpectedFlags(t *testing.T) {
 			t.Errorf("the second pass must not carry %s:\n%s", banned, lines[1])
 		}
 	}
-	if strings.HasSuffix(strings.TrimSpace(lines[1]), "--dolt-project-id") || !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+	if strings.HasSuffix(strings.TrimSpace(lines[1]), "--dolt-project-id") || !strings.HasSuffix(lines[1], "--dolt-project-id="+id) {
 		t.Errorf("the second pass must end with the identity:\n%s", lines[1])
 	}
 
@@ -291,6 +291,7 @@ func TestSeedIdentityReadFailures(t *testing.T) {
 		"missing": "the first gc init left no database identity",
 		"bad":     "the first gc init left an unreadable database identity",
 		"empty":   "the first gc init left an empty database identity",
+		"invalid": "the first gc init left an invalid database identity",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			e := newStepsEnv(t, map[string]string{"FAKE_GC_METADATA": mode})
@@ -302,7 +303,7 @@ func TestSeedIdentityReadFailures(t *testing.T) {
 				t.Fatalf("no second pass without an identity: %d gc init lines", n)
 			}
 			// The status gets neither the path nor what the file holds; the log keeps the detail.
-			for _, leak := range []string{e.cfg.SeedTmpDir, "metadata.json", "not json", "invalid character"} {
+			for _, leak := range []string{e.cfg.SeedTmpDir, "metadata.json", "not json", "invalid character", "prj x", "--beads-target local"} {
 				if strings.Contains(err.Error(), leak) {
 					t.Errorf("the error carries %q: %v", leak, err)
 				}
@@ -365,7 +366,7 @@ func TestSeedReplayAfterASecondPassFailure(t *testing.T) {
 	if !strings.Contains(lines[2], "--beads-target external") {
 		t.Errorf("the replay must start again from the first pass:\n%s", lines[2])
 	}
-	if !strings.HasSuffix(lines[3], "--dolt-project-id "+id) {
+	if !strings.HasSuffix(lines[3], "--dolt-project-id="+id) {
 		t.Errorf("the replayed second pass must carry the original identity %s:\n%s", id, lines[3])
 	}
 	if dbs := fakeDatabases(e.dir); len(dbs) != 1 || dbs["example_city"] != id {
@@ -411,7 +412,7 @@ func TestSeedReplayAfterAKill(t *testing.T) {
 		t.Fatal("test setup: the identity of the killed attempt must differ from the new one")
 	}
 	lines := initLines(e.dir)
-	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id="+id) {
 		t.Errorf("the second pass must carry the identity of this attempt (%s), not the one left behind:\n%s", id, readFile(e.dir, "calls"))
 	}
 	if exists(left) || exists(e.cfg.SeedTmpDir) {
@@ -469,7 +470,7 @@ func TestSeedSecondPassDropsTheBeadsSelectorVariables(t *testing.T) {
 			t.Errorf("the second pass must not carry %s:\n%s", banned, lines[1])
 		}
 	}
-	if id := databaseID(t, e.dir, "example_city"); !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+	if id := databaseID(t, e.dir, "example_city"); !strings.HasSuffix(lines[1], "--dolt-project-id="+id) {
 		t.Errorf("the second pass must carry the identity %s, not the one of the environment:\n%s", id, lines[1])
 	}
 	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
@@ -488,7 +489,7 @@ func TestSeedAdoptsAnExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := initLines(e.dir)
-	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id prj-kept") {
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id=prj-kept") {
 		t.Fatalf("the second pass must carry the identity of the kept database:\n%s", readFile(e.dir, "calls"))
 	}
 	if readFile(e.dir, "created") != "" {

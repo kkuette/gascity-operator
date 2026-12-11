@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -156,14 +157,12 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 		s.cfg.GCBin, "init", "--from", src, s.cfg.CityDir,
 		"--name", s.cfg.CityName,
 		"--skip-provider-readiness", "--no-start",
-	}, dolt...), "--dolt-project-id", id)
+	}, dolt...), "--dolt-project-id="+id)
 	if err := s.must(ctx, s.cfg.InitTimeout, "gc init (second pass)", Spec{Path: s.cfg.GCBin, Args: second, Env: gcEnv}); err != nil {
 		return err
 	}
 
-	// Pass 1 leaves nothing outside its work directory (no registry entry, no
-	// process), so removing it is the whole cleanup.
-	_ = os.RemoveAll(work)
+	// The work directory goes with SeedTmpDir, at the defer above.
 	return s.writeMarker()
 }
 
@@ -184,6 +183,9 @@ func seedEnv() []string {
 	}
 	return env
 }
+
+// projectIDChars is what a database identity may be made of.
+var projectIDChars = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // readProjectID reads the identity of the database from the metadata file
 // that the first pass left in its work directory. The errors are composed
@@ -206,6 +208,12 @@ func (s *cmdSteps) readProjectID(path string) (string, error) {
 	if id == "" {
 		s.logf("first pass identity: %s has an empty project_id", path)
 		return "", errors.New("the first gc init left an empty database identity")
+	}
+	// The identity goes onto the command line of pass 2: only the characters
+	// of an identifier get there. Its value stays out of the status and the log.
+	if !projectIDChars.MatchString(id) {
+		s.logf("first pass identity: %s has a project_id with characters outside [A-Za-z0-9._-]", path)
+		return "", errors.New("the first gc init left an invalid database identity")
 	}
 	return id, nil
 }
