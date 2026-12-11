@@ -709,12 +709,13 @@ maintainers.
 ## What the operator asks of `gc`
 
 Read from the code of `gc` v1.5.1 and `main` (`a34ec5761`). The run of `hack/e2e.sh` used `gc` built from
-`main` in December 2026; nothing was run against v1.5.1.
+`main` in December 2026; nothing was run against v1.5.1. `hack/seed-store-proof.sh` was run with `gc` built from the
+`ville/main` branch of the fork (section 2), not from `main`.
 
 | What the operator or the agent relies on | v1.5.1 | `main` |
 |---|---|---|
 | `gc supervisor run`, API on `127.0.0.1:8372`: `GET /health` with `version`, `GET /v0/cities`, `GET /v0/city/<name>/health` (404 until open) | yes | yes |
-| `gc init --from DIR TARGET --name --skip-provider-readiness --no-start --beads-target external --beads-transport direct --dolt-host/port/database` for the first seed pass, then the same without the two `--beads-*` flags and with `--dolt-project-id` for the second (`--no-start` skips registration and supervisor start) | flags present (`--dolt-project-id` too) | yes, run once against a throwaway Dolt by `hack/seed-store-proof.sh` |
+| `gc init --from DIR TARGET --name --skip-provider-readiness --no-start --beads-target external --beads-transport direct --dolt-host/port/database` for the first seed pass, then the same without the two `--beads-*` flags and with `--dolt-project-id` for the second (`--no-start` skips registration and supervisor start) | flags present (`--dolt-project-id` too) | flags present (read in the code; the proof ran on `ville/main`) |
 | `gc register DIR --name N`: registers before its final `HOME` check | may exit non-zero when `HOME` differs from the passwd home; tolerated | same check |
 | `$HOME/.gc/supervisor.toml` (`bind`, `port`, `allow_mutations`, `allowed_hosts`, `write_auth_required`, `write_auth_allow_unverified`) and `GC_CITY_WRITE_PUBKEY`, read once at start; a non-loopback bind with `allow_mutations` and neither a key nor the acknowledgement is refused at boot; a request whose `Host` is not listed gets 421. Used only with `spec.supervisor.api` | keys present (read in the code, not run) | present, and the same on `ville/main` |
 | `GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL`: SIGTERM keeps the sessions | present | present |
