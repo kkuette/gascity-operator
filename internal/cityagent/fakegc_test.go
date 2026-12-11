@@ -56,6 +56,10 @@ import (
 //	FAKE_GC_METADATA    pass 1 exits 0 but leaves DEST/.beads/metadata.json
 //	                    "missing", "bad" (not JSON) or "empty" (empty project_id)
 //
+// The fake also records, per `init` pass, the three variables gc reads in place
+// of its beads flags: "env" holds one line per pass, "pass N GC_BEADS_TARGET=...
+// GC_BEADS_TRANSPORT=... GC_BEADS_PROJECT_ID=...".
+//
 // Pass 1 and pass 2 share a database registry in FAKE_GC_DIR: "databases"
 // (name and project_id per line) and "created" (one line per database created).
 func TestMain(m *testing.M) {
@@ -216,6 +220,9 @@ func fakeInit(dir string, args []string) int {
 			case flagValue(args, "--dolt-project-id") != "":
 				pass = 2
 			}
+			if pass != 0 {
+				appendLine(dir, "env", fmt.Sprintf("pass %d %s", pass, selectorWitness()))
+			}
 			if os.Getenv("FAKE_GC_INIT_FAIL") == "1" || (pass != 0 && os.Getenv("FAKE_GC_INIT_FAIL_PASS") == strconv.Itoa(pass)) {
 				_ = os.MkdirAll(dest, 0o755)
 				_ = os.WriteFile(filepath.Join(dest, "half-written"), nil, 0o644)
@@ -233,6 +240,16 @@ func fakeInit(dir string, args []string) int {
 		}
 	}
 	return 2
+}
+
+// selectorWitness is what the fake gc received in the three variables gc reads
+// when the matching flag is absent, one "NAME=value" per variable (empty if unset).
+func selectorWitness() string {
+	var kv []string
+	for _, k := range []string{"GC_BEADS_TARGET", "GC_BEADS_TRANSPORT", "GC_BEADS_PROJECT_ID"} {
+		kv = append(kv, k+"="+os.Getenv(k))
+	}
+	return strings.Join(kv, " ")
 }
 
 // fakeDatabases reads the fake registry: "<name> <project_id>" per line.

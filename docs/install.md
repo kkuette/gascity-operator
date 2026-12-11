@@ -332,6 +332,10 @@ and builds the city directory with two `gc init` passes, so that `gc` can verify
    `--dolt-project-id <that project_id>`. It adopts the database and gives the city a canonical endpoint
    (`gc.endpoint_origin: city_canonical` in `.beads/config.yaml`, a `[dolt]` table in `city.toml`).
 
+Both passes run with `GC_BEADS_TARGET`, `GC_BEADS_TRANSPORT` and `GC_BEADS_PROJECT_ID` removed from the agent's
+environment: `gc` reads them when the matching flag is absent, so they have no effect on the seed, whatever the
+supervisor's `env`, a Secret in `envFrom` or the image sets.
+
 Only then does it write the marker (`/gc/state/city-agent/seeded`); it never seeds again, whatever happens to the
 Pod. The first pass leaves no city, registry entry, lock or process outside its directory (only `bd`'s own
 per-user files under `HOME`), and `/gc/seed-tmp` is removed at the start of every attempt and at its end. If the agent dies in the middle, the next start removes what

@@ -378,6 +378,61 @@ func TestSeedReplayAfterInterruptionBetweenPasses(t *testing.T) {
 	}
 }
 
+// envWitness returns the line the fake recorded for a pass in "env".
+func envWitness(t *testing.T, dir string, pass int) string {
+	t.Helper()
+	prefix := fmt.Sprintf("pass %d ", pass)
+	for _, l := range strings.Split(readFile(dir, "env"), "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	t.Fatalf("the fake recorded no environment for pass %d:\n%s", pass, readFile(dir, "env"))
+	return ""
+}
+
+// gc reads GC_BEADS_TARGET, GC_BEADS_TRANSPORT and GC_BEADS_PROJECT_ID when the
+// matching flag is absent. The agent's environment comes from the supervisor's
+// env, a Secret or the image, so neither pass may pass those variables on.
+func TestSeedFirstPassDropsTheBeadsSelectorVariables(t *testing.T) {
+	e := newStepsEnv(t, map[string]string{
+		"GC_BEADS_TARGET": "local", "GC_BEADS_TRANSPORT": "managed", "GC_BEADS_PROJECT_ID": "prj-from-env",
+	})
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := envWitness(t, e.dir, 1), "pass 1 GC_BEADS_TARGET= GC_BEADS_TRANSPORT= GC_BEADS_PROJECT_ID="; got != want {
+		t.Errorf("the first pass received %q, want %q", got, want)
+	}
+}
+
+func TestSeedSecondPassDropsTheBeadsSelectorVariables(t *testing.T) {
+	e := newStepsEnv(t, map[string]string{
+		"GC_BEADS_TARGET": "external", "GC_BEADS_TRANSPORT": "direct", "GC_BEADS_PROJECT_ID": "prj-from-env",
+	})
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := envWitness(t, e.dir, 2), "pass 2 GC_BEADS_TARGET= GC_BEADS_TRANSPORT= GC_BEADS_PROJECT_ID="; got != want {
+		t.Errorf("the second pass received %q, want %q", got, want)
+	}
+	lines := initLines(e.dir)
+	if len(lines) != 2 {
+		t.Fatalf("want two gc init passes, got %d", len(lines))
+	}
+	for _, banned := range []string{"--beads-target", "--beads-transport"} {
+		if strings.Contains(lines[1], banned) {
+			t.Errorf("the second pass must not carry %s:\n%s", banned, lines[1])
+		}
+	}
+	if id := databaseID(t, e.dir, "example_city"); !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+		t.Errorf("the second pass must carry the identity %s, not the one of the environment:\n%s", id, lines[1])
+	}
+	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
+		t.Error("no marker after the seed")
+	}
+}
+
 // A database that exists before the first seed (a City deleted and created
 // again over its kept database) is adopted with the identity it has.
 func TestSeedAdoptsAnExistingDatabase(t *testing.T) {

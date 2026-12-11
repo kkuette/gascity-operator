@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -129,6 +130,12 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 		"--dolt-database", s.cfg.DoltDatabase,
 	}
 
+	// gc reads the beads selectors from its environment when the matching flag
+	// is absent, and the agent's environment is not the seed's to trust (it
+	// comes from the supervisor's env, a Secret, the image). Both passes run
+	// without them, so that only the flags above decide the form of each pass.
+	gcEnv := seedEnv()
+
 	// Each argument list is built on its own backing array.
 	first := append([]string{
 		s.cfg.GCBin, "init", "--from", src, work,
@@ -136,7 +143,7 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 		"--skip-provider-readiness", "--no-start",
 		"--beads-target", "external", "--beads-transport", "direct",
 	}, dolt...)
-	if err := s.must(ctx, s.cfg.InitTimeout, "gc init (first pass)", Spec{Path: s.cfg.GCBin, Args: first}); err != nil {
+	if err := s.must(ctx, s.cfg.InitTimeout, "gc init (first pass)", Spec{Path: s.cfg.GCBin, Args: first, Env: gcEnv}); err != nil {
 		return err
 	}
 
@@ -150,7 +157,7 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 		"--name", s.cfg.CityName,
 		"--skip-provider-readiness", "--no-start",
 	}, dolt...), "--dolt-project-id", id)
-	if err := s.must(ctx, s.cfg.InitTimeout, "gc init (second pass)", Spec{Path: s.cfg.GCBin, Args: second}); err != nil {
+	if err := s.must(ctx, s.cfg.InitTimeout, "gc init (second pass)", Spec{Path: s.cfg.GCBin, Args: second, Env: gcEnv}); err != nil {
 		return err
 	}
 
@@ -158,6 +165,24 @@ func (s *cmdSteps) seedFromGit(ctx context.Context) error {
 	// process), so removing it is the whole cleanup.
 	_ = os.RemoveAll(work)
 	return s.writeMarker()
+}
+
+// beadsSelectorVars are the variables gc falls back on when the matching
+// `gc init` flag is absent (pick(flag, env) in its resolveHostedDoltInitOptions).
+var beadsSelectorVars = []string{"GC_BEADS_TARGET", "GC_BEADS_TRANSPORT", "GC_BEADS_PROJECT_ID"}
+
+// seedEnv is the environment of both `gc init` passes: the agent's own, without
+// the beads selectors. It is never nil (a nil Spec.Env means os.Environ()).
+// Everything else stays, such as the Dolt credentials.
+func seedEnv() []string {
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(beadsSelectorVars, key) {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // readProjectID reads the identity of the database from the metadata file
