@@ -164,11 +164,12 @@ echo "new paths under HOME (outside the work directory), cache excluded:"
 new_home=$(comm -13 <(printf '%s\n' "$home_before") <(printf '%s\n' "$home_after") | grep -v '/cache' || true)
 if [ -n "$new_home" ]; then printf '%s\n' "$new_home" | sed 's/^/  /'; else echo "  (none)"; fi
 echo "  (these are bd's per-user files: its event queue, machine id and config; none is a city or a registry entry)"
-echo "locks under HOME (bd's event queue keeps one; gc keeps none):"
+echo "lock files under HOME (per-user caches and event queues of bd, dolt and gc; nothing holds them once the commands ended):"
 locks=$(find "$HOME_DIR" -name '*.lock' | LC_ALL=C sort | sed "s|$HOME_DIR|\$HOME|")
 if [ -n "$locks" ]; then printf '%s\n' "$locks" | sed 's/^/  /'; else echo "  (none)"; fi
-[ -z "$(find "$GCHOME" -name '*.lock')" ] || fail "pass 1 left a lock in GC_HOME"
-ok "no lock in GC_HOME after pass 1"
+stray=$(printf '%s\n' "$locks" | grep -v -E '^\$HOME/(\.beads/eventsData|\.dolt/eventsData|\.gc/cache)/' || true)
+[ -z "$stray" ] || { printf '%s\n' "$stray" >&2; fail "pass 1 left a lock file outside the per-user caches and event queues"; }
+ok "every lock file is in a per-user cache or event queue; none is in the city registry or beside a city"
 echo "GC_HOME entries after pass 1 (the registry of cities is cities.toml):"
 (cd "$GCHOME" && find . -mindepth 1 -maxdepth 2 | LC_ALL=C sort | sed 's/^/  /')
 [ ! -e "$GCHOME/cities.toml" ] || fail "pass 1 registered the city in GC_HOME (cities.toml)"

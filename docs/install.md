@@ -337,8 +337,9 @@ environment: `gc` reads them when the matching flag is absent, so they have no e
 supervisor's `env`, a Secret in `envFrom` or the image sets.
 
 Only then does it write the marker (`/gc/state/city-agent/seeded`); it never seeds again, whatever happens to the
-Pod. The first pass leaves no city, registry entry, `gc` lock or process outside its directory (only `bd`'s own
-per-user files under `HOME`, among them the lock of its event queue), and `/gc/seed-tmp` is removed at the start of every attempt and at its end. If the agent dies in the middle, the next start removes what
+Pod. The first pass leaves no city, registry entry or process outside its directory (only per-user files under `HOME`:
+the event queues of `bd` and `dolt` and the pack cache of `gc`, each with its lock file, which nothing holds once the
+command ended), and `/gc/seed-tmp` is removed at the start of every attempt and at its end. If the agent dies in the middle, the next start removes what
 the interrupted seed left and starts over with both passes: the first pass on a database that already exists
 reports the identity the database already has, so no second database and no second identity appear. With
 `source.existing` it never removes anything. A clone that cannot be made, or a `gc init` that fails, is retried
