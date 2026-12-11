@@ -344,11 +344,12 @@ func TestSeedSecondPassFailure(t *testing.T) {
 	}
 }
 
-// A seed killed between the passes (or during the second) leaves the database
-// and no marker. The replay runs both passes again; the first adopts the
+// A second pass that fails and returns: the deferred cleanup removes the scratch
+// directory, and the replay runs both passes again. The first adopts the
 // database and reports its own identity, so there is still one database, one
-// identity, and the second pass gets that identity.
-func TestSeedReplayAfterInterruptionBetweenPasses(t *testing.T) {
+// identity, and the second pass gets that identity. A kill, which runs no
+// deferred cleanup, is TestSeedReplayAfterAKill.
+func TestSeedReplayAfterASecondPassFailure(t *testing.T) {
 	e := newStepsEnv(t, map[string]string{"FAKE_GC_INIT_FAIL_PASS": "2"})
 	seedFails(t, e)
 	id := databaseID(t, e.dir, "example_city")
@@ -372,6 +373,49 @@ func TestSeedReplayAfterInterruptionBetweenPasses(t *testing.T) {
 	}
 	if got := strings.Fields(readFile(e.dir, "created")); len(got) != 1 {
 		t.Errorf("databases created = %v, want one", got)
+	}
+	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
+		t.Error("no marker after the replay")
+	}
+}
+
+// A seed killed between the passes runs no deferred cleanup: it leaves
+// seed-tmp/first-pass complete, and the clone. The real gc refuses to
+// initialise a directory that holds a city, and git refuses to clone into a
+// directory that is not empty, so the replay works only because the seed
+// empties the scratch directory first (the fake refuses the same way).
+func TestSeedReplayAfterAKill(t *testing.T) {
+	e := newStepsEnv(t, nil)
+	work := filepath.Join(e.cfg.SeedTmpDir, "first-pass")
+	left := filepath.Join(work, "left-by-the-killed-attempt")
+	for _, d := range []string{filepath.Join(work, ".beads"), filepath.Join(work, ".gc"), filepath.Join(e.cfg.SeedTmpDir, "repo", ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, ".beads", "metadata.json"), []byte(`{"database": "example_city", "project_id": "prj-killed"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.cfg.SeedTmpDir, "repo", "stale"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.steps.Seed(context.Background()); err != nil {
+		t.Fatalf("the replay after a kill must succeed: %v", err)
+	}
+	id := databaseID(t, e.dir, "example_city")
+	if id == "prj-killed" {
+		t.Fatal("test setup: the identity of the killed attempt must differ from the new one")
+	}
+	lines := initLines(e.dir)
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "--dolt-project-id "+id) {
+		t.Errorf("the second pass must carry the identity of this attempt (%s), not the one left behind:\n%s", id, readFile(e.dir, "calls"))
+	}
+	if exists(left) || exists(e.cfg.SeedTmpDir) {
+		t.Error("what the killed attempt left in the scratch directory is still there")
 	}
 	if !exists(filepath.Join(e.cfg.StateDir, "seeded")) {
 		t.Error("no marker after the replay")

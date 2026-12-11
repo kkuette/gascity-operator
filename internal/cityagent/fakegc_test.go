@@ -144,6 +144,11 @@ func fakeGit(args []string) int {
 				return 128
 			}
 			dest := args[len(args)-1]
+			// Like git: a destination that exists and is not empty is refused.
+			if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
+				fmt.Fprintf(os.Stderr, "fatal: destination path '%s' already exists and is not an empty directory.\n", dest)
+				return 128
+			}
 			_ = os.MkdirAll(filepath.Join(dest, ".git"), 0o755)
 			_ = os.MkdirAll(filepath.Join(dest, "city"), 0o755)
 			_ = os.WriteFile(filepath.Join(dest, "city.toml"), []byte("[workspace]\n"), 0o644)
@@ -275,6 +280,11 @@ func fakeInitPass1(dir string, args []string, dest string, cityToml []byte) int 
 	name := flagValue(args, "--dolt-database")
 	if name == "" {
 		fmt.Fprintln(os.Stderr, "gc init: no --dolt-database")
+		return 1
+	}
+	// Like gc: a directory that already holds a city is refused.
+	if exists(filepath.Join(dest, ".gc")) {
+		fmt.Fprintln(os.Stderr, "gc init: already initialized")
 		return 1
 	}
 	dbs := fakeDatabases(dir)
