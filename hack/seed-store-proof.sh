@@ -91,7 +91,16 @@ doctor() {
   (cd "$1" && run gc doctor --check beads-store </dev/null 2>&1) || true
 }
 snapshot() { (cd "$1" && find . -mindepth 1 | LC_ALL=C sort); }
-tool_pids() { for n in gc bd dolt; do pgrep -x "$n" || true; done | LC_ALL=C sort; }
+# tool_pids: the gc, bd and dolt processes of this proof only, those whose environment
+# holds its HOME (every command runs under run(), which sets it), so a gc or dolt that
+# another session runs on the same host is not counted.
+tool_pids() {
+  for n in gc bd dolt; do
+    for p in $(pgrep -x "$n" || true); do
+      if tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "HOME=$HOME_DIR"; then echo "$p"; fi
+    done
+  done | LC_ALL=C sort
+}
 
 # pass1 <work dir> <database>: the current gc init, with the beads selector.
 pass1() {
@@ -102,7 +111,7 @@ pass1() {
 # pass2 <city dir> <database> <project id>: canonical form, no selector.
 pass2() {
   run gc init --from "$SRC" "$1" --name "$CITY_NAME" --skip-provider-readiness --no-start \
-    --dolt-host 127.0.0.1 --dolt-port "$PORT" --dolt-database "$2" --dolt-project-id "$3" </dev/null 2>&1
+    --dolt-host 127.0.0.1 --dolt-port "$PORT" --dolt-database "$2" --dolt-project-id="$3" </dev/null 2>&1
 }
 
 # ---------------------------------------------------------------- setup
@@ -154,7 +163,12 @@ home_after=$(snapshot "$HOME_DIR")
 echo "new paths under HOME (outside the work directory), cache excluded:"
 new_home=$(comm -13 <(printf '%s\n' "$home_before") <(printf '%s\n' "$home_after") | grep -v '/cache' || true)
 if [ -n "$new_home" ]; then printf '%s\n' "$new_home" | sed 's/^/  /'; else echo "  (none)"; fi
-echo "  (these are bd's per-user files: its event queue, machine id and config; none is a city, a registry entry or a lock)"
+echo "  (these are bd's per-user files: its event queue, machine id and config; none is a city or a registry entry)"
+echo "locks under HOME (bd's event queue keeps one; gc keeps none):"
+locks=$(find "$HOME_DIR" -name '*.lock' | LC_ALL=C sort | sed "s|$HOME_DIR|\$HOME|")
+if [ -n "$locks" ]; then printf '%s\n' "$locks" | sed 's/^/  /'; else echo "  (none)"; fi
+[ -z "$(find "$GCHOME" -name '*.lock')" ] || fail "pass 1 left a lock in GC_HOME"
+ok "no lock in GC_HOME after pass 1"
 echo "GC_HOME entries after pass 1 (the registry of cities is cities.toml):"
 (cd "$GCHOME" && find . -mindepth 1 -maxdepth 2 | LC_ALL=C sort | sed 's/^/  /')
 [ ! -e "$GCHOME/cities.toml" ] || fail "pass 1 registered the city in GC_HOME (cities.toml)"
@@ -231,11 +245,11 @@ rm -rf "$SEEDTMP"; mkdir -p "$SEEDTMP"
 set +e; out=$(pass1 "$WORK" "$DB"); rc=$?; set -e
 printf '%s\n' "$out" | tail -n 3
 echo "pass 1 exit code on an existing database: $rc"
-[ "$rc" = 0 ] || fail "pass 1 on an existing database failed (decision D-B would apply)"
+[ "$rc" = 0 ] || fail "pass 1 on an existing database failed: the seed would not be replayable"
 ID2=$(project_id_in "$WORK")
 echo "project_id reported by the replayed pass 1: $ID2"
-[ "$ID2" = "$ID" ] || fail "the replayed pass 1 reported another project_id (decision D-B would apply)"
-ok "decision D-A: pass 1 adopts the existing database and reports its own project_id"
+[ "$ID2" = "$ID" ] || fail "the replayed pass 1 reported another project_id: the seed would not be replayable"
+ok "pass 1 adopts the existing database and reports its own project_id"
 [ "$(db_count "$DB")" = 1 ] || fail "the replay duplicated the database"
 expect_contains "$(db_identity "$DB")" "$ID" "the database still has one identity, unchanged"
 
@@ -247,14 +261,14 @@ rm -rf "$SEEDTMP"
 d=$(doctor "$CITY"); printf '%s\n' "$d" | sed 's/^/  /'
 expect_contains "$d" "store accessible" "replay A: store accessible, with the work directory gone"
 
-case_ "replay B: seed interrupted during pass 2 (city directory emptied; pass 2 again, no new pass 1 needed)"
+case_ "a property of gc, not of the seed: pass 2 again on an emptied city directory (no new pass 1, the identity of the first one)"
 rm -rf "$CITY"
 out=$(pass2 "$CITY" "$DB" "$ID") || { printf '%s\n' "$out" >&2; fail "pass 2 failed after the city directory was emptied"; }
 printf '%s\n' "$out" | tail -n 1
 d=$(doctor "$CITY"); printf '%s\n' "$d" | sed 's/^/  /'
-expect_contains "$d" "store accessible" "replay B: store accessible"
-[ "$(db_count "$DB")" = 1 ] || fail "replay B duplicated the database"
-ok "replay B: still one database, one identity"
+expect_contains "$d" "store accessible" "pass 2 again on an emptied directory: store accessible"
+[ "$(db_count "$DB")" = 1 ] || fail "pass 2 again duplicated the database"
+ok "pass 2 again: still one database, one identity"
 
 # ----------------------------------- what pass 2 does and does not verify
 case_ "pass 2 does not verify the identity or the database (so a wrong id is only seen by doctor)"
