@@ -352,8 +352,9 @@ A city seeded by an older operator (one `gc init` with the two `--beads-*` flags
 the fallback: it cannot be converted in place (`gc beads city use-external` refuses it). It has to be seeded again,
 and the seed runs only when the marker is absent: changing `dolt.database` on the existing `City` seeds nothing. Delete
 the `City` **and its claim** (`data-<city>-0`, section 7, "Delete a `City`"), then create it again. With the same
-`dolt.database` the first pass adopts the database the older seed made, with its identity, and keeps every bead
-(`hack/seed-store-proof.sh`, "re-seed over the kept database": `store accessible`, one database, one identity). A new
+`dolt.database` the first pass adopts the database the older seed made, with its identity, and keeps its beads
+(`hack/seed-store-proof.sh`, "re-seed over the kept database": a bead written before the re-seed is read back after it,
+by SQL and by `bd show`; `store accessible`, one database, one identity). A new
 `dolt.database` leaves the beads in the old database, which nothing uses any more; dropping the database first loses them.
 
 ### Letting another workload reach the city's API

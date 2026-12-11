@@ -194,6 +194,13 @@ echo "gc doctor --check beads-store (before):"
 d=$(doctor "$BCITY"); printf '%s\n' "$d" | sed 's/^/  /'
 expect_contains "$d" "BdStore fallback" "before: BdStore fallback"
 echo "(outside a git repository the named gate is bd_context_agreement; inside one it is identity_match)"
+# A bead written through the city of the current form, to be read back after the re-seed.
+KEPT_TITLE="kept across the re-seed"
+KEPT_ID=$(cd "$BCITY" && run bd q "$KEPT_TITLE" </dev/null 2>"$ROOT/bd-create.err") || { cat "$ROOT/bd-create.err" >&2; fail "bd could not create a bead in the city of the current form"; }
+KEPT_ID=$(printf '%s' "$KEPT_ID" | tail -n 1 | tr -d '[:space:]')
+[ -n "$KEPT_ID" ] || fail "bd q printed no bead id"
+echo "bead written before the re-seed: $KEPT_ID"
+expect_contains "$(sql "SELECT id, title FROM \`example_city1\`.issues WHERE id='$KEPT_ID'")" "$KEPT_TITLE" "the bead is in the database (read by SQL)"
 
 case_ "re-seed over the kept database: the city of the current form is deleted, the database (example_city1) is not"
 BID=$(db_identity example_city1 | tr -d '[:space:]')
@@ -213,6 +220,9 @@ expect_contains "$d" "store accessible" "re-seed over the kept database: store a
 expect_lacks "$d" "BdStore fallback" "re-seed over the kept database: no BdStore fallback"
 [ "$(db_count example_city1)" = 1 ] || fail "the re-seed duplicated the database"
 expect_contains "$(db_identity example_city1)" "$RID" "the kept database still has its one identity"
+expect_contains "$(sql "SELECT id, title FROM \`example_city1\`.issues WHERE id='$KEPT_ID'")" "$KEPT_TITLE" "the bead written before the re-seed is still in the database (read by SQL)"
+shown=$(cd "$BCITY" && run bd show "$KEPT_ID" </dev/null 2>&1) || { printf '%s\n' "$shown" >&2; fail "bd cannot read the bead back through the re-seeded city"; }
+expect_contains "$shown" "$KEPT_TITLE" "the bead written before the re-seed is read back by bd through the re-seeded city"
 rm -rf "$SEEDTMP"
 
 # ------------------------------------------------------------- the replays
