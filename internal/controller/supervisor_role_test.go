@@ -12,17 +12,18 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// gcGrant is one (API group, resource, verb) triple gc uses, with its call site.
+type gcGrant struct {
+	group, resource, verb string
+	usedAt                string // call site in gc's internal/runtime/k8s
+}
+
 // gcSupervisorGrants lists the (group, resource, verb) triples the Kubernetes
 // session provider of gc uses, read from internal/runtime/k8s at
 // edge-170-g9dbc949cc (commit 9dbc949cc036eaffb559bf0e55383e70e0d233b8).
 // Re-read this table when the gc version of the runtime image moves.
 //
 // Leases and ConfigMaps are deliberately absent: the provider calls neither.
-type gcGrant struct {
-	group, resource, verb string
-	usedAt                string // call site in gc's internal/runtime/k8s
-}
-
 var gcSupervisorGrants = []gcGrant{
 	{"", "pods", "create", "exec.go:42 createPod"},
 	{"", "pods", "get", "exec.go:46 getPod"},
@@ -63,21 +64,33 @@ func checkGrants(rules []rbacv1.PolicyRule, want []gcGrant) (missing []gcGrant, 
 	}
 
 	seen := map[string]bool{}
+	addSurplus := func(line string) {
+		if !seen[line] {
+			seen[line] = true
+			surplus = append(surplus, line)
+		}
+	}
 	for _, rule := range rules {
-		if len(rule.ResourceNames) > 0 || len(rule.NonResourceURLs) > 0 {
-			continue
+		for _, url := range rule.NonResourceURLs {
+			for _, verb := range rule.Verbs {
+				addSurplus(url + " " + verb + " (nonResourceURL)")
+			}
+		}
+		suffix := ""
+		if len(rule.ResourceNames) > 0 {
+			suffix = " (resourceNames: " + strings.Join(rule.ResourceNames, ", ") + ")"
 		}
 		for _, group := range rule.APIGroups {
 			for _, resource := range rule.Resources {
+				name := resource
+				if group != "" {
+					name = group + "/" + resource
+				}
 				for _, verb := range rule.Verbs {
-					if inTable[grantKey{group, resource, verb}] {
+					if len(rule.ResourceNames) == 0 && inTable[grantKey{group, resource, verb}] {
 						continue
 					}
-					line := resource + " " + verb
-					if !seen[line] {
-						seen[line] = true
-						surplus = append(surplus, line)
-					}
+					addSurplus(name + " " + verb + suffix)
 				}
 			}
 		}
@@ -105,13 +118,13 @@ func matchesAny(values []string, want string) bool {
 }
 
 // resourceMatchesAny mirrors RBAC's ResourceMatches: exact, "*", and for a
-// subresource a/b the forms a/* and */b.
+// subresource a/b the form "*/b" (RBAC has no "a/*" form).
 func resourceMatchesAny(resources []string, want string) bool {
 	if matchesAny(resources, want) {
 		return true
 	}
-	if a, b, ok := strings.Cut(want, "/"); ok {
-		return matchesAny(resources, a+"/*") || matchesAny(resources, "*/"+b)
+	if _, b, ok := strings.Cut(want, "/"); ok {
+		return matchesAny(resources, "*/"+b)
 	}
 	return false
 }
@@ -251,13 +264,21 @@ func TestCheckGrants(t *testing.T) {
 			wantSurplus: []string{"pods *"},
 		},
 		{
-			name: "f subresource wildcards",
+			name: "f1 star-slash subresource",
 			rules: []rbacv1.PolicyRule{
 				podsRule(fullPods...),
-				{APIGroups: []string{""}, Resources: []string{"pods/*"}, Verbs: []string{"create"}},
-				{APIGroups: []string{""}, Resources: []string{"*/exec"}, Verbs: []string{"get"}},
+				{APIGroups: []string{""}, Resources: []string{"*/exec"}, Verbs: []string{"create", "get"}},
 			},
-			wantSurplus: []string{"*/exec get", "pods/* create"},
+			wantSurplus: []string{"*/exec create", "*/exec get"},
+		},
+		{
+			name: "f2 resource-slash-star is not RBAC",
+			rules: []rbacv1.PolicyRule{
+				podsRule(fullPods...),
+				{APIGroups: []string{""}, Resources: []string{"pods/*"}, Verbs: []string{"create", "get"}},
+			},
+			wantMissing: []string{"pods/exec create", "pods/exec get"},
+			wantSurplus: []string{"pods/* create", "pods/* get"},
 		},
 		{
 			name: "g resourceNames",
@@ -266,6 +287,13 @@ func TestCheckGrants(t *testing.T) {
 				execRule("create", "get"),
 			},
 			wantMissing: []string{"pods create", "pods get", "pods list", "pods watch", "pods delete"},
+			wantSurplus: []string{
+				"pods create (resourceNames: x)",
+				"pods delete (resourceNames: x)",
+				"pods get (resourceNames: x)",
+				"pods list (resourceNames: x)",
+				"pods watch (resourceNames: x)",
+			},
 		},
 		{
 			name: "h wrong api group",
@@ -274,7 +302,13 @@ func TestCheckGrants(t *testing.T) {
 				execRule("create", "get"),
 			},
 			wantMissing: []string{"pods create", "pods get", "pods list", "pods watch", "pods delete"},
-			wantSurplus: []string{"pods create", "pods delete", "pods get", "pods list", "pods watch"},
+			wantSurplus: []string{"apps/pods create", "apps/pods delete", "apps/pods get", "apps/pods list", "apps/pods watch"},
+		},
+		{
+			name: "h2 wildcard group keeps the group in surplus",
+			rules: append(append([]rbacv1.PolicyRule{}, baseRules...),
+				rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"pods"}, Verbs: []string{"get"}}),
+			wantSurplus: []string{"*/pods get"},
 		},
 		{
 			name:        "i surplus patch on pods",
@@ -282,9 +316,10 @@ func TestCheckGrants(t *testing.T) {
 			wantSurplus: []string{"pods patch"},
 		},
 		{
-			name: "j nonResourceURLs ignored",
+			name: "j nonResourceURLs logged, not granting",
 			rules: append(append([]rbacv1.PolicyRule{}, baseRules...),
 				rbacv1.PolicyRule{NonResourceURLs: []string{"/healthz"}, Verbs: []string{"get"}}),
+			wantSurplus: []string{"/healthz get (nonResourceURL)"},
 		},
 	}
 	for _, tc := range cases {
