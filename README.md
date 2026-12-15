@@ -117,10 +117,51 @@ These are left out of stage 1 on purpose; they depend on changes in `gc` or on s
 - Sweeping terminated session Pods.
 - An orchestrated version update, `versions.gc`, drift detection.
 - Several cities per namespace, a `DoltCluster` of another namespace, an external Dolt.
-- An admission webhook, a Helm chart, backups.
+- An admission webhook, a Helm chart. Backups are not implemented by the operator: see [Backups](#backups).
 - `source.configMap`, `suspend`, `deletionPolicy`, finalizers. **Deleting a `City` keeps its volume** (the
   retention of a StatefulSet's claims): delete it by hand if you want it gone.
 - ssh git sources, pinning the seed to a commit (only a branch or a tag).
+
+## Backups
+
+**An operator-managed city has no working backup today.** The operator creates no snapshot, no CronJob and no
+backup volume, and the API has no backup field (`api/v1alpha1/doltcluster_types.go:44-72`,
+`api/v1alpha1/city_types.go:380-406`; no `backup` in `config/` or `dist/`). A city is backed up only if you
+take volume snapshots of the Dolt volume and of the city volume with your own tool.
+
+`gc`'s own backup does not work in this topology. Its `mol-dog-backup` order runs every 6 hours in the city
+and backs up to `<city>/.dolt-backup`, a path resolved by the Dolt server in its own Pod. That Pod mounts only
+the data claim at `/var/lib/dolt` and an `emptyDir` at `/tmp`, with a read-only root filesystem
+(`internal/controller/dolt_resources.go:45-51,67-68,96,108,119,130-137`): the city path does not exist there
+and cannot be created. A backup in the same Pod and the same volume as the data would protect nothing anyway.
+
+To turn `gc`'s backup off, put the setting in the `city.toml` of your city repository (`source.git`) or of
+your existing city directory (`source.existing`), **before the city is seeded**: the seed is applied once
+(`docs/install.md:170,326-328`). The operator does not set it: the seed runs `gc init --from` on your
+repository (`internal/cityagent/seed.go:55-110`) or adopts an existing directory without touching it
+(`internal/cityagent/seed.go:45-51`), and no code edits `city.toml`.
+
+- **Recent `gc`**, with a version that knows the setting. In `city.toml`, under `[dolt]`:
+
+  ```toml
+  [dolt]
+  backup = "external"
+  ```
+
+  Admitted values are absent or `"managed"`, and `"external"`; any other value fails loading. With
+  `"external"`, `gc` no longer launches the backup order (it reports this once as inapplicable), and its
+  backup doctor checks answer OK with a message saying the backup is assumed to be made outside `gc`. This
+  setting requires a `gc` that knows it; at the time of writing it is not in a published version.
+- **Older `gc`**, which does not know the setting. The only way is in `city.toml`:
+
+  ```toml
+  [orders]
+  skip = ["mol-dog-backup"]
+  ```
+
+  This leaves the backup warnings of the doctor.
+
+`docs/design.md` §13 ("State and backup") has the design and the full code-backed explanation.
 
 ## Known limits
 
