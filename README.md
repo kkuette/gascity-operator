@@ -125,21 +125,28 @@ These are left out of stage 1 on purpose; they depend on changes in `gc` or on s
 ## Backups
 
 **An operator-managed city has no working backup today.** The operator creates no snapshot, no CronJob and no
-backup volume, and the API has no backup field (`api/v1alpha1/doltcluster_types.go:44-72`,
-`api/v1alpha1/city_types.go:380-406`; no `backup` in `config/` or `dist/`). A city is backed up only if you
-take volume snapshots of the Dolt volume and of the city volume with your own tool.
+backup volume, and the API has no backup field (the `DoltCluster` and `City` types of `api/v1alpha1`; no
+`backup` in `config/` or `dist/`). A city is backed up only if you take volume snapshots of the Dolt volume
+and of the city volume with your own tool.
 
 `gc`'s own backup does not work in this topology. Its `mol-dog-backup` order runs every 6 hours in the city
 and backs up to `<city>/.dolt-backup`, a path resolved by the Dolt server in its own Pod. That Pod mounts only
-the data claim at `/var/lib/dolt` and an `emptyDir` at `/tmp`, with a read-only root filesystem
-(`internal/controller/dolt_resources.go:45-51,67-68,96,108,119,130-137`): the city path does not exist there
-and cannot be created. A backup in the same Pod and the same volume as the data would protect nothing anyway.
+the data claim at `/var/lib/dolt` and an `emptyDir` at `/tmp`, with a read-only root filesystem (the
+`DoltStatefulSet` function of `internal/controller/dolt_resources.go`): the city path does not exist there and
+cannot be created. A backup in the same Pod and the same volume as the data would protect nothing anyway.
 
-To turn `gc`'s backup off, put the setting in the `city.toml` of your city repository (`source.git`) or of
-your existing city directory (`source.existing`), **before the city is seeded**: the seed is applied once
-(`docs/install.md:170,326-328`). The operator does not set it: the seed runs `gc init --from` on your
-repository (`internal/cityagent/seed.go:55-110`) or adopts an existing directory without touching it
-(`internal/cityagent/seed.go:45-51`), and no code edits `city.toml`.
+To turn `gc`'s backup off, put the setting in `city.toml`. For `source.git`, that is the `city.toml` of your
+city repository, **before the city is seeded**: the seed is applied once and never again (the seed of
+`internal/cityagent/seed.go`; `docs/install.md`, section "What the seed does"). For `source.existing`, that
+is the `city.toml` of the existing directory. The operator does not set it: the seed runs `gc init --from`
+on your repository (`source.git`) or adopts an existing directory without touching it (`source.existing`),
+and no code edits `city.toml`.
+
+For a city that is already seeded, the `city.toml` that counts is the one in the city directory on the
+city's volume: the seed never reads the repository again and the operator writes in the city directory only
+to seed it (the seed of `internal/cityagent/seed.go`; `docs/install.md`, section "A Dolt and a city"). Put
+the setting there; recreating the city is not needed, and when `gc` applies a change to `city.toml` is up to
+`gc`.
 
 - **Recent `gc`**, with a version that knows the setting. In `city.toml`, under `[dolt]`:
 

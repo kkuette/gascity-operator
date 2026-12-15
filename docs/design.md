@@ -199,9 +199,10 @@ what "healthy" means.
   exceptions that are not configuration: the Dolt credentials file and the
   registration in the supervisor's registry ([§10.4](#104-the-city-agent)).
 - **Not a database-as-a-service.** `DoltCluster` runs Dolt for Gas City: databases,
-  accounts, upgrades, a backup hook (not implemented in v1alpha1; stage 5), and — later — partitions and replicas of a
-  server. It does not expose Dolt to other applications, offer arbitrary SQL
-  users or tune Dolt beyond the few fields in [§6.2](#62-doltcluster).
+  accounts, upgrades, a backup hook (not implemented in v1alpha1; stage 5), and —
+  later — partitions and replicas of a server. It does not expose Dolt to other
+  applications, offer arbitrary SQL users or tune Dolt beyond the few fields in
+  [§6.2](#62-doltcluster).
 - **Not a replacement for the hybrid provider or for `gc` flags.** Local tmux
   sessions, `GC_SESSION=hybrid` and `remote_match`
   (`cmd/gc/providers.go:1406-1425`, `internal/config/config.go:1821-1824`) are city
@@ -308,7 +309,7 @@ longer earns its place. For each candidate, what could have stayed a field:
 | `Rig` | Rejected | A rig is declared in the city's configuration; a `Rig` object would be a second, drifting copy of what `gc rig add` and `city.toml` already say. Its database *is* a concern of the operator (the account must be granted on it): that is the list `City.spec.dolt.databases`, a field, not an object ([§7.2](#72-databases-and-accounts-per-city)). |
 | `Mayor` | Rejected | A mayor is a named session of the city (`[[named_session]]`) that `gc` itself creates, wakes and sleeps. The operator **discovers** them, prepares a volume for each and can switch each ([§9](#9-the-mayors)); the list is the city's configuration and is **not** copied into an object, which would be the second source of truth the `City` must not be ([§4](#4-prior-art-in-the-repository)). What the owner can say about one mayor (`state`, a size) is a list entry of `City.spec.mayors.sessions`; what the operator sees is `City.status.mayors`. |
 | `DoltDatabase` / `DoltAccount` | Rejected | One database and one account per city is *derived* state of `City`; it is shown in `City.status.dolt`. Separate objects would be created by nobody but the operator and edited by nobody. Revisit if cities ever need several accounts. |
-| `CityBackup` / `CityRestore` | Deferred; **not implemented in v1alpha1 (stage 5)**, and no backup is created today (§13) | One-shot actions fit a CR (they have a start, an end, a result). v1alpha1 uses volume snapshots; a CRD is added only if a field and a condition prove too small (stage 5). A *move* is a restore on another volume: no object of its own. |
+| `CityBackup` / `CityRestore` | Deferred; **not implemented in v1alpha1 (stage 5)**, and no backup is created today (§13) | One-shot actions fit a CR (they have a start, an end, a result). v1alpha1 is designed to use volume snapshots; a CRD is added only if a field and a condition prove too small (stage 5). A *move* is a restore on another volume: no object of its own. |
 
 The API group below, `gascity.com`, is a placeholder: **the group name and the
 `v1alpha1` version are the maintainers' call.**
@@ -1887,12 +1888,19 @@ filesystem (`internal/controller/dolt_resources.go:45-51,67-68,96,108,119,130-13
 does not exist there and cannot be created. A backup in the same Pod and the same volume as the data
 would protect nothing anyway.
 
-To turn `gc`'s backup off, the user puts the setting in the `city.toml` of their city repository
-(`source.git`) or of the existing city directory (`source.existing`), **before the city is seeded**:
-the seed is applied once (`docs/install.md:170,326-328`). The operator does not set it today: the seed
-runs `gc init --from` on the user's repository (`internal/cityagent/seed.go:55-110`) or adopts an
-existing directory without touching it (`internal/cityagent/seed.go:45-51`), no code edits
-`city.toml`, and the seed overlay of [§10.4](#104-the-city-agent) is planned, not implemented.
+To turn `gc`'s backup off, the user puts the setting in `city.toml`. For `source.git`, that is the
+`city.toml` of their city repository, **before the city is seeded**: the seed is applied once and
+never again (`docs/install.md:170,326-328`). For `source.existing`, that is the `city.toml` of the
+existing directory; adoption writes only the marker (`internal/cityagent/seed.go:45-51`). The
+operator does not set it today: the seed runs `gc init --from` on the user's repository
+(`internal/cityagent/seed.go:55-110`) or adopts an existing directory without touching it, no code
+edits `city.toml`, and the seed overlay of [§10.4](#104-the-city-agent) is planned, not implemented.
+
+For a city that is already seeded, the `city.toml` that counts is the one in the city directory on
+the city's volume: the seed never reads the repository again (`internal/cityagent/seed.go:41-44`)
+and the operator writes in the city directory only to seed it (`docs/install.md:175-177`). Put the
+setting there; recreating the city is not needed, and when `gc` applies a change to `city.toml` is
+up to `gc`.
 
 - **Recent `gc`**, with a version that knows the setting. In `city.toml`, under `[dolt]`:
 
@@ -1917,7 +1925,7 @@ existing directory without touching it (`internal/cityagent/seed.go:45-51`), no 
 
 The passage below is the **stage-5 design, not what is delivered today**.
 
-Backup in v1alpha1 is by **VolumeSnapshot**: one for the city's claim, one for each mayor's claim,
+Backup in the v1alpha1 design is by **VolumeSnapshot**: one for the city's claim, one for each mayor's claim,
 one per Dolt server claim (`spec.backup` on the `DoltCluster`, and a `supervisor.storage` snapshot hook on
 the `City`, create a CronJob that creates the snapshot objects — nothing else). Consistency: a
 snapshot of a live directory or of a live Dolt data directory is crash-consistent;
