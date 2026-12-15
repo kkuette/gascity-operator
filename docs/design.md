@@ -1297,7 +1297,7 @@ the *grants* are namespace-local and the operator **never holds the rules** (the
 
 | ServiceAccount | Rules | Used by |
 |---|---|---|
-| `<city>-supervisor` | `pods`: `get, list, watch, create, delete` (`watch` holds the provider's pod informer); `pods/exec`: `create`; `leases`: `get, update` in the namespace; `configmaps`: `get, list, watch` in the namespace (its own desired-state map and seed `configMap` sources); nothing on Secrets (the kubelet mounts them); **nothing on `persistentvolumeclaims`** (the operator creates the mayors' claims; the provider only names them in a Pod spec) | the supervisor Pod |
+| `<city>-supervisor` | `pods`: `get, list, watch, create, delete` (`watch` holds the provider's pod informer); `pods/exec`: `create, get` (`get`: `kubectl exec -it` for attach); nothing on Secrets (the kubelet mounts them); **nothing on `persistentvolumeclaims`** (the operator creates the mayors' claims; the provider only names them in a Pod spec) | the supervisor Pod |
 | `<city>-agent` | **none**, and `automountServiceAccountToken: false` **set on the ServiceAccount itself**, so the Pods the provider builds do not mount a token (the provider never disables it, `pod.go:645`) | agent Pods and the mayors' Pods |
 | `<dolt>-provisioner` | `secrets`: `get, create, update, patch` in the namespace | provisioner and bootstrap Jobs ([§7.2](#72-databases-and-accounts-per-city)) |
 | `<dolt>` | none | the Dolt Pods |
@@ -1305,10 +1305,12 @@ the *grants* are namespace-local and the operator **never holds the rules** (the
 
 The supervisor's rules start from `contrib/k8s/controller-rbac.yaml` and are
 **narrowed to what the provider calls**: the only API calls in
-`internal/runtime/k8s` are pods create, get, delete and list, and `pods/exec`
-create (`exec.go:36-75`), plus a `kubectl exec -it` for attach
-(`provider.go:733-750`). `watch`, `update`, `patch`, `pods/log` and `configmaps`
-exist in the contrib manifest for older scripts. The kind test of stage 1 runs a
+`internal/runtime/k8s` are pods create, get, delete and list
+(`exec.go:42-60`), watch (`informer.go:374-377`, the pod informer), `pods/exec`
+create (`exec.go:68-83`), and `pods/exec` get for the `kubectl exec -it` of
+attach (`provider.go:904-918`). `TestSupervisorRoleCoversGcCalls`
+(`internal/controller/supervisor_role_test.go`) guards that table and the
+delivered role against drift. The kind test of stage 1 runs a
 whole city under exactly these rules; **whether `gc` inside an agent Pod needs a
 service-account token is not established (U4)** (`contrib/k8s/rbac.yaml:16-21`
 says agents need none). **G13 as designed adds no right**: the claim exists before
