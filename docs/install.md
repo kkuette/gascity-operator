@@ -318,12 +318,12 @@ also makes the Service `<city>-api` and the ConfigMap `<city>-supervisor`; like 
 that has no owner is taken over, so do not give those names to your own.
 
 **What the seed does.** On the first start, the agent clones the repository (`git clone --depth 1 --branch <ref>`),
-and `gc init --from <clone>/<path> /gc/cities/<name> --no-start --skip-provider-readiness --beads-target external
---beads-transport direct --dolt-host <the Dolt Service> --dolt-port 3307 --dolt-database <db>` builds the city
-directory. It then writes a marker (`/gc/state/city-agent/seeded`) and never seeds again, whatever happens to the
+and builds the city directory in two `gc init` passes: a first with `--beads-target external --beads-transport
+direct` creates the database, a second with `--dolt-project-id <that project_id>` adopts it ([seeding.md](seeding.md)).
+It then writes a marker (`/gc/state/city-agent/seeded`) and never seeds again, whatever happens to the
 Pod. If it dies in the middle, the next start removes what the interrupted seed left and starts over; with
 `source.existing` it never removes anything. A clone that cannot be made, or `gc init` that fails, is retried
-every minute, and the message appears in `status.lastError`. Limits: 5 minutes for the clone, 10 for `gc init`,
+every minute, and the message appears in `status.lastError`. Limits: 5 minutes for the clone, 10 per `gc init` pass,
 5 for `gc register`: the defaults of the agent's flags, not yet settable from the `City`.
 
 ### Letting another workload reach the city's API

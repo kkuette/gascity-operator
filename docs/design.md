@@ -1394,10 +1394,10 @@ running inside the supervisor Pod as the parent of `gc supervisor run`. It is
    the Dolt endpoint and **user** into `.beads/config.yaml`, and the database
    into `.beads/metadata.json`. The overlay **declares no other mayor**: the mayors
    by subject and by rig are the city's to add ([§9.2](#92-where-the-list-comes-from)).
-   Which `gc`/`bd` sequence produces that on a seeded directory without interaction
-   (`gc init --dolt-host … --dolt-user …` for a new city, `gc beads city use-external`
-   or `bd init --server --external` plus `gc rig add --adopt` for an existing one)
-   **is not established (U1, G14)**; stage 1 must prove one and the kind test names it.
+   A new city takes two `gc init` passes ([seeding.md](seeding.md)); which `gc`/`bd` sequence
+   produces that on an **existing** directory without interaction (`gc beads city use-external`
+   or `bd init --server --external` plus `gc rig add --adopt`) **is not established (U1, G14)**;
+   stage 1 must prove one and the kind test names it.
 5. **Credentials.** It copies the key `password` of the city's `<city>-dolt` Secret into
    `<city>/.beads/.env` (`BEADS_DOLT_PASSWORD=…`, mode 0600, atomic rename) whenever it
    changes. The two files it writes after the seed (`.beads/.env` and, on a rebind,
@@ -1896,13 +1896,13 @@ would protect nothing anyway.
 To turn `gc`'s backup off, the user puts the setting in `city.toml`. For `source.git`, that is the
 `city.toml` of their city repository, **before the city is seeded**: the seed is applied once and
 never again (`docs/install.md:170,326-328`). For `source.existing`, that is the `city.toml` of the
-existing directory; adoption writes only the marker (`internal/cityagent/seed.go:45-51`). The
+existing directory; adoption writes only the marker (`internal/cityagent/seed.go:49-55`). The
 operator does not set it today: the seed runs `gc init --from` on the user's repository
-(`internal/cityagent/seed.go:55-110`) or adopts an existing directory without touching it, no code
+(`internal/cityagent/seed.go:59-167`) or adopts an existing directory without touching it, no code
 edits `city.toml`, and the seed overlay of [§10.4](#104-the-city-agent) is planned, not implemented.
 
 For a city that is already seeded, the `city.toml` that counts is the one in the city directory on
-the city's volume: the seed never reads the repository again (`internal/cityagent/seed.go:41-44`)
+the city's volume: the seed never reads the repository again (`internal/cityagent/seed.go:45-48`)
 and the operator writes in the city directory only to seed it (`docs/install.md:175-177`). Put the
 setting there; recreating the city is not needed, and when `gc` applies a change to `city.toml` is
 up to `gc`.

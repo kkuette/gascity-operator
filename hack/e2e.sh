@@ -270,7 +270,7 @@ run kubectl -n "$NS" wait --for=condition=Ready "doltcluster/$DOLT" --timeout=5m
 run kubectl -n "$NS" get doltcluster "$DOLT"
 
 # ---------------------------------------------------------------------------
-step "3. a city" "City $CITY with phase Ready after about 2 minutes (119 s seen): Seeding, then Starting, then Ready"
+step "3. a city" "City $CITY with phase Ready after about 2 minutes (119 s seen): Seeding, then Starting, then Ready; then gc doctor --check beads-store in the Pod says 'store accessible' (not 'BdStore fallback')"
 CITY_LINES=(
   "apiVersion: gascity.com/v1alpha1"
   "kind: City"
@@ -313,6 +313,26 @@ fi
 
 until_true "the Pod exists" 300 k get pod "$CITY-0"
 run kubectl -n "$NS" wait --for=condition=Ready "city/$CITY" --timeout="$TIMEOUT"
+
+# The seed runs gc init in two passes (docs/install.md, "What the seed does") so that gc serves the city from its
+# own store, not from the fork-per-operation fallback that runs one bd process per call. gc doctor says which one it
+# is: "store accessible", or "BdStore fallback" when the city was seeded in one pass.
+say "+ gc doctor --check beads-store, in the city Pod: store accessible, not BdStore fallback"
+if [ "$DRY" = 0 ]; then
+  doctor_out="$(k exec "$CITY-0" -c gc -- sh -c "cd /gc/cities/$CITY && gc doctor --check beads-store" 2>&1)" || true
+  say "$doctor_out"
+  case "$doctor_out" in
+    *"BdStore fallback"*)
+      fail "the city is on the BdStore fallback: the seed did not leave gc a canonical store address" \
+        "kubectl -n $NS logs $CITY-0 -c gc (the seed's two passes)" \
+        "kubectl -n $NS exec $CITY-0 -c gc -- cat /gc/cities/$CITY/.beads/config.yaml (gc.endpoint_origin should be city_canonical)" ;;
+  esac
+  case "$doctor_out" in
+    *"store accessible"*) ;;
+    *) fail "gc doctor --check beads-store does not say 'store accessible'" \
+         "kubectl -n $NS exec $CITY-0 -c gc -- sh -c 'cd /gc/cities/$CITY && gc doctor --check beads-store'" ;;
+  esac
+fi
 
 # ---------------------------------------------------------------------------
 step "4. read the status" "phase Ready, conditions Ready, SupervisorRunning and StoreReachable all True, a gcVersion; two NetworkPolicies ($CITY-supervisor and $CITY-sessions), owned by the City; the volume claim with the access mode asked for; gc's pack cache on an emptyDir, not on the city volume; the supervisor Pod with fsGroupChangePolicy OnRootMismatch"
