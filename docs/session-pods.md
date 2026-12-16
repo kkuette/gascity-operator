@@ -24,7 +24,7 @@ and no `remoteMatch`, `gc` creates no Pod and the operator passes nothing of wha
   that, a volume that the two Pods share would not be writable on both sides. Do not set `LINUX_USERNAME` in
   `supervisor.env` with it: `gc` refuses it next to an explicit user. With an `fsGroup`, the operator also passes
   `GC_K8S_FS_GROUP_CHANGE_POLICY=OnRootMismatch` (the policy of the supervisor's Pod), for the reason given under
-  "The city volume: access mode" below.
+  "The city volume: access mode" in [install.md](install.md).
 - **The placement** (`GC_K8S_NODE_SELECTOR`, `GC_K8S_TOLERATIONS`). `sessions.k8s.nodeSelector` and
   `sessions.k8s.tolerations`. Empty tolerations mean the supervisor's. An empty selector means the supervisor's
   **only when the sessions' Pods must share its node**: they mount the city volume and it is `ReadWriteOnce`. With a
