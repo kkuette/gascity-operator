@@ -165,7 +165,7 @@ spec:
 | `sessions.k8s.mountCityVolume` | default `true`: the sessions' Pods mount the city's volume on `/workspace` (see "The sessions' Pods") |
 | `sessions.k8s.volumeMounts` | more claims for the sessions' Pods: `claimName`, `mountPath`, `subPath`, `readOnly` |
 | `sessions.k8s.nodeSelector`, `tolerations` | where the sessions' Pods run (see "The sessions' Pods") |
-| `supervisor.api` | absent by default: the supervisor's API stays on the Pod's loopback. Set, it is opened to the listed peers (see "Letting another workload reach the city's API"): `allowMutations`, `verifyKeySecretRef`, `allowUnverified`, `peers`, `admitSessionPods` (off by default: true gives the supervisor `GC_K8S_API_URL` and admits `app=gc-agent` Pods of the namespace to port 8372, besides peers) |
+| `supervisor.api` | absent by default: the supervisor's API stays on the Pod's loopback. Set, it is opened to the listed peers (see "Letting another workload reach the city's API"): `allowMutations`, `verifyKeySecretRef`, `allowUnverified`, `peers`, `admitSessionPods` (off by default; see below) |
 | `network.networkPolicy` | default `true`: the operator makes the city's NetworkPolicies (see "NetworkPolicies") |
 | `network.egressAllowedCIDRs` | when set, limits what the city's Pods may connect to |
 
@@ -412,7 +412,7 @@ cannot connect (the connection times out where the cluster enforces NetworkPolic
 | `allowUnverified: true` | Writes carry **no** grant. **Every peer you list can then change the supervisor**, and so can anything else that reaches the port: a Pod your policies admit by another rule, a node, a process that can use the Service. Use it only for peers you would give the supervisor's own rights to. Exclusive with `verifyKeySecretRef`. |
 | `admitSessionPods: true` | Off by default. Gives the supervisor's `gc` container `GC_K8S_API_URL`, and admits `app=gc-agent` Pods of the city's namespace to TCP 8372 only, in addition to `peers`. See below. |
 
-**Session Pods (`admitSessionPods: true`).** Off by default: unset, objects, template hash and rules stay.
+**Session Pods (`admitSessionPods: true`).** Off by default: unset, the city keeps its objects, template hash and rules.
 Set, it gives the supervisor's `gc` container `GC_K8S_API_URL`, the literal
 `http://<city>-api.<namespace>.svc:8372` (the Service's `.svc` name, one of `allowed_hosts`, so it works whatever
 the cluster domain), and adds to the supervisor's NetworkPolicy an ingress rule admitting Pods labelled
@@ -423,13 +423,14 @@ session Pod: with `verifyKeySecretRef`, reads are served and writes refused with
 (not tried for reads in a cluster). It needs a `gc` that knows `GC_K8S_API_URL`; an older `gc` ignores the variable
 and makes session Pods as before. The field changes the supervisor's environment and Pod template (see "A change
 restarts the Pod"). With no session Pod (`sessions.provider` Hybrid with no `remoteMatch`), only the
-supervisor's environment and the ingress rule change: accepted, no other effect: no session Pod exists to receive
-the address.
+supervisor's environment and the ingress rule change; it is accepted and does nothing else, as no session Pod
+exists to receive the address.
 
 Limits: the operator knows only the label `app=gc-agent`, so any Pod carrying it in the city's namespace is
 admitted; a second `City` in a namespace is refused by the operator, but a city run without it, or any workload
-with that label, is admitted. With `network.networkPolicy: false` the address is still given, no rule written, no
-port bounded. Admitting only some agents is not supported: `gc` gives one address per city to every session Pod.
+with that label, is admitted. With `network.networkPolicy: false` the address is still given, no rule is written
+and nothing bounds the port. Admitting only some agents is not supported: `gc` gives one address per city to every
+session Pod.
 
 **Writes with a key.** `verifyKeySecretRef` names a key of a Secret of the same namespace that holds the verifying
 keys, in the format of `gc`'s `write_auth_verify_key`: `<kid>:<base64 of a 32-byte ed25519 public key>`, several
@@ -449,7 +450,7 @@ reads the Secret. A missing Secret or key keeps the Pod from starting (`CreateCo
 `kubectl describe pod`): the reference is not optional on purpose, since a Pod started without the key would be
 refused by the supervisor over and over. The operator also sets `write_auth_required`, so an empty or malformed
 key makes the supervisor refuse to start instead of serving writes without a grant. The operator cannot tell you
-that first: it does not read the Secret: a bad key shows as `SupervisorRunning` `False` with
+that first, as it does not read the Secret: a bad key shows as `SupervisorRunning` `False` with
 `supervisorRestarts` going up and a `write-auth:` line in the log of the `gc` container (`kubectl logs
 example-city-0 -c gc`), not as a refused `City`. The peer mints one grant per request; the key pair is yours, the
 private half stays with the peer.
