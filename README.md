@@ -46,7 +46,9 @@ One `City` and one `DoltCluster` per namespace. A second one is refused, with a 
 
 The operator describes and Kubernetes does: it starts the supervisor only, and tells `gc` by environment
 variables what the sessions' Pods need (the city's volume on `/workspace`, the user of the supervisor, the `City`
-as their owner, so that deleting it removes them). It also makes the city's NetworkPolicies (two, on by default),
+as their owner, so that deleting it removes them; with `spec.supervisor.api.admitSessionPods` it also gives the
+supervisor `GC_K8S_API_URL` and admits its session Pods to the API port, which needs a `gc` that knows the
+variable). It also makes the city's NetworkPolicies (two, on by default),
 writes events on the `City`, and lets you choose the volume's access mode. The sessions' volume and owner need a
 `gc` that knows `GC_K8S_VOLUME_MOUNTS` and `GC_K8S_OWNER_REFERENCE`: neither is upstream yet, both are in the
 `ville/main` branch of the fork. See

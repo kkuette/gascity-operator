@@ -1185,8 +1185,9 @@ what the *transport* needs, and the answers are in the code:
   `cmd/gc/cli_storage_routes.go:394-410`). Whether a unified city can still be created is **U18**.
 - **Mail without `--notify` wakes nothing**; with it, a **running** recipient gets a live nudge, an idle-asleep one
   an explicit wake, a suspended one a queued nudge ([§9.4](#94-switching-mayors-on-and-off)).
-  **From an ordinary staged Pod there is no controller to ask** (no supervisor API URL reaches the Pod,
-  `cmd/gc/cmd_commands.go:500-518`; no controller alive and no registry entry there): the wake is skipped
+  **From an ordinary staged Pod there is no controller to ask** (no supervisor API URL reaches the Pod unless
+  `spec.supervisor.api.admitSessionPods` is set, default off, in stage 1; `cmd/gc/cmd_commands.go:500-518`; no
+  controller alive and no registry entry there): the wake is skipped
   and the nudge queued locally (`cmd/gc/cmd_nudge.go:1902-1903,2357-2364`), and a `--notify` to a
   **never-started** named session is started **by the calling process, inside the sender's Pod**, because
   nothing owns the start (`cmd/gc/session_template_start.go:224-238`, `cmd/gc/cmd_supervisor_city.go:186-198`).
@@ -1995,7 +1996,9 @@ clusters should use the second.
 - **Supply chain.** Images by digest where possible; `versions.gc` drift is a
   condition, not an auto-update. The city agent and provisioner images are released
   with the operator and pinned by digest in the chart.
-- **The API plane.** Loopback only in stages 1–3. If Path B is needed ([§11.2](#112-how-the-mayors-talk-to-the-city)):
+- **The API plane.** Loopback only in stages 1–3; the stage-1 exception is the operator's `spec.supervisor.api`
+  and its `admitSessionPods` option (opt-in, off by default, label-only selector, no token for session Pods). If
+  Path B is needed ([§11.2](#112-how-the-mayors-talk-to-the-city)):
   write-auth required with a verify key list (one key, held by every mayor's Pod), a `NetworkPolicy` admitting only the
   mayors' Pods, TLS on a sidecar, `allowed_hosts` set to the Service name,
   `write_auth_allow_unverified` **never** set, read-auth off (it breaks `gc`'s own
