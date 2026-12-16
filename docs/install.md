@@ -718,11 +718,6 @@ Read from the code of `gc` v1.5.1 and `main` (`a34ec5761`). The run of `hack/e2e
 | `GC_K8S_VOLUME_MOUNTS`: JSON `[{"claim", "mount_path", "sub_path", "read_only"}]`; a volume on exactly `/workspace` holds the city | **absent** | **absent** (not upstream yet); **present in the `ville/main` branch of the fork** of section 2 |
 | `GC_K8S_OWNER_REFERENCE`: JSON `{"apiVersion", "kind", "name", "uid"}`, put in `metadata.ownerReferences` of each session Pod | **absent** | **absent** (not upstream yet); **present in the `ville/main` branch of the fork** of section 2 |
 
-The operator also relies on a `gc` that resolves the runtime for its skill checks as `GC_SESSION` first, then
-`[session] provider` (`docs/runtime-pack.md:78-79`), and that copies skill trees into the city's skills folder when
-the runtime says the session sees the city root through a shared volume. A `gc` without those copies leaves
-dangling links in session Pods (see "The pack cache" in section 4).
-
 **The last two variables are not in `gc` v1.5.1 nor in upstream `main`.** Both are in the `ville/main` branch of the
 fork of section 2 (look for `internal/config/k8s_volume_mounts.go` and for `GC_K8S_OWNER_REFERENCE` in
 `internal/runtime/k8s/provider.go`). A `gc` that does not know a variable ignores it, so with such a `gc` the sessions' Pods are made as
@@ -734,6 +729,11 @@ access mode and `cityMountPath` work all the same; what needs the variables is t
 `GC_K8S_FS_GROUP_CHANGE_POLICY` is not upstream yet either. With a `gc` that ignores it, the sessions' Pods are made
 without `fsGroupChangePolicy` and the kubelet walks the volume for each of them; `hack/e2e.sh` with `AGENT_POD` only
 warns about it.
+
+The operator also relies on a `gc` that resolves the runtime for its skill checks as `GC_SESSION` first, then
+`[session] provider` (section 2.1 of `docs/runtime-pack.md`), and that copies skill trees into the city's skills folder when
+the runtime says the session sees the city root through a shared volume. A `gc` without those copies leaves
+dangling links in session Pods (see "The pack cache" in section 4).
 
 With `v1.5.1`, a city whose sessions need Secrets in their Pods has no `city.toml` way to say so; local sessions
 (`Hybrid` without `remoteMatch`) inherit the supervisor's environment and do not need it.

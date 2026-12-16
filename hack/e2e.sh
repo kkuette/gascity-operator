@@ -6,11 +6,10 @@
 # below are the ones seen there); the script as a whole has never been run, and
 # neither has the optional "agent in a Pod" step, nor what it now checks (the
 # city volume shared with the session Pod, the City that owns the session Pods,
-# the skills of the session Pod, the NetworkPolicies and the events), nor the
-# optional API_PEER step. The skills check in step 5b has never been played on a
-# cluster. The volume, the owner and the skills copies need a gc that knows
-# GC_K8S_VOLUME_MOUNTS and GC_K8S_OWNER_REFERENCE and copies the skills
-# (docs/install.md says which gc does). Every step says what you should
+# the NetworkPolicies and the events), nor the optional API_PEER step. The
+# volume and the owner need a gc that knows
+# GC_K8S_VOLUME_MOUNTS and GC_K8S_OWNER_REFERENCE (docs/install.md says which gc
+# does). Every step says what you should
 # see; a step that does not show it stops the script and prints what to look at.
 #
 # Usage:
@@ -41,8 +40,11 @@
 #                     its city.toml, with its provider declared too: [providers.x]
 #                     base = "builtin:x") whose sessions must run as Pods. Sets
 #                     sessions.remoteMatch to that name (a session goes to a Pod when
-#                     its name contains it) and adds step 5b, which starts one session
-#                     and waits for its Pod. Unset: the step is skipped.
+#                     its name contains it) and adds step 5b, which starts one session,
+#                     waits for its Pod and checks the skills of the session Pod (the
+#                     skills check has never been played on a cluster). The volume, the
+#                     owner and the skills copies each need a gc that knows or does it
+#                     (docs/install.md says what each needs). Unset: the step is skipped.
 #   STORAGE_CLASS     optional. storageClassName of the city's volume (supervisor.storage). Unset:
 #                     the cluster's default class. The Dolt volume always uses the default class.
 #   ACCESS_MODE       optional, ReadWriteOnce (the default) or ReadWriteMany. Use ReadWriteMany with a
@@ -430,16 +432,24 @@ if [ -n "$AGENT_POD" ]; then
       return 0
     fi
     _csr_seen=0
+    _csr_bad=0
     for _csr_e in "$_csr_skills"/*; do
       [ -e "$_csr_e" ] || [ -L "$_csr_e" ] || continue
       _csr_seen=1
       if [ -d "$_csr_e" ] && [ -f "$_csr_e/SKILL.md" ] && [ -r "$_csr_e/SKILL.md" ]; then
         printf 'ok: %s has a readable SKILL.md\n' "${_csr_e##*/}"
       else
-        printf 'FAIL: %s: no readable SKILL.md; the gc of the image does not copy skills (an old gc leaves links into the supervisor cache that dangle in the Pod)\n' "${_csr_e##*/}"
-        return 1
+        _csr_bad=1
+        if [ -L "$_csr_e" ] && [ ! -e "$_csr_e" ]; then
+          printf 'FAIL: %s: no readable SKILL.md; the gc of the image does not copy skills (an old gc leaves links into the supervisor cache that dangle in the Pod)\n' "${_csr_e##*/}"
+        else
+          printf 'FAIL: %s: no readable SKILL.md (check the owner and mode of the entry)\n' "${_csr_e##*/}"
+        fi
       fi
     done
+    if [ "$_csr_bad" = 1 ]; then
+      return 3
+    fi
     if [ "$_csr_seen" = 0 ]; then
       printf 'note: %s is empty (no skill entries)\n' "$_csr_skills"
       return 0
@@ -454,12 +464,12 @@ if [ -n "$AGENT_POD" ]; then
     printf '%s\n' "$out"
     if [ "$rc" = 0 ]; then
       :
-    elif [ "$rc" = 1 ]; then
-      fail "the session Pod's skills folder has an entry without a readable SKILL.md: $out" \
+    elif [ "$rc" = 3 ]; then
+      fail "the session Pod's skills folder has an entry without a readable SKILL.md" \
         "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
         "the gc of the city image: it must copy skills into the city's skills folder (an old gc leaves links into the supervisor cache that dangle in the Pod); docs/install.md"
     else
-      fail "the skills check could not run in the session Pod (status $rc): $out" \
+      fail "the skills check could not run in the session Pod (status $rc)" \
         "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
         "the session container $SESSION_CONTAINER in the session Pod and docs/install.md"
     fi
