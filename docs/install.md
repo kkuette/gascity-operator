@@ -397,12 +397,16 @@ served and writes from session Pods are refused by `gc` with a message about the
 tried for reads in a cluster). The setting needs a `gc` that knows `GC_K8S_API_URL`; an older `gc` ignores the
 variable and the session Pods are made as before. Changing the field changes the supervisor's container environment
 and therefore its Pod template: the supervisor Pod is replaced (same volume, no new seed) and session Pods created
-afterwards receive `GC_REMOTE_STAGE_API_URL`; live session Pods keep the environment of their birth.
+afterwards receive `GC_REMOTE_STAGE_API_URL`; live session Pods keep the environment of their birth. When no
+session runs in a Pod (`sessions.provider` Hybrid with no `remoteMatch`), the field only changes the supervisor's
+environment and the ingress rule: it is accepted and has no other effect, as no session Pod exists to receive the
+address.
 
 Limits: the operator knows only the label `app=gc-agent`, so any Pod carrying that label in the city's namespace is
-admitted, including another city's session Pods in the same namespace; two cities in one namespace cannot be
-distinguished. With `network.networkPolicy: false` the address is still given, no rule is written, and nothing
-bounds the port. Admitting only some agents is not supported: `gc` gives one address per city to every session Pod.
+admitted. A second `City` in a namespace is refused by the operator, but a city run without it, or any workload
+with that label, is admitted. With `network.networkPolicy: false` the address is still given, no rule is written,
+and nothing bounds the port. Admitting only some agents is not supported: `gc` gives one address per city to
+every session Pod.
 
 **Writes with a key.** `verifyKeySecretRef` names a key of a Secret of the same namespace that holds the verifying
 keys, in the format of `gc`'s `write_auth_verify_key`: `<kid>:<base64 of a 32-byte ed25519 public key>`, several

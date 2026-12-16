@@ -363,8 +363,9 @@ spec:
                           AdmitSessionPods gives the supervisor the address of its own API Service as
                           GC_K8S_API_URL (http://<city>-api.<namespace>.svc:8372) and admits the
                           city's session Pods to the API port 8372, in addition to Peers. gc reads
-                          GC_K8S_API_URL and gives it to each session Pod as
-                          GC_REMOTE_STAGE_API_URL; without it a gc ignores the variable.
+                          GC_K8S_API_URL and gives it to each session Pod as GC_REMOTE_STAGE_API_URL.
+                          A gc that does not know GC_K8S_API_URL ignores it, and its session Pods
+                          are made as before.
 
                           It is off by default: an existing city must not see its session Pods
                           admitted to its API by an operator upgrade. With allowMutations and
@@ -372,12 +373,17 @@ spec:
                           reset or stop any session of the city. It is accepted with
                           verifyKeySecretRef: reads are served, writes from session Pods are refused
                           by gc, which sends no token from a session Pod (not tried for reads).
+                          When no session runs in a Pod (provider Hybrid with no remoteMatch), the
+                          field only changes the supervisor's environment and the ingress rule: it
+                          is accepted and has no other effect, as no session Pod exists to receive
+                          the address.
 
                           The operator knows only the label app=gc-agent, so any Pod carrying that
-                          label in the city's namespace is admitted, including another city's
-                          session Pods in the same namespace. With network.networkPolicy: false no
-                          rule is written and nothing bounds the port. Admitting only some agents is
-                          not supported: gc gives one address per city to every session Pod.
+                          label in the city's namespace is admitted. A second City in a namespace is
+                          refused by the operator, but a city run without it, or any workload with
+                          that label, is admitted. With network.networkPolicy: false no rule is
+                          written and nothing bounds the port. Admitting only some agents is not
+                          supported: gc gives one address per city to every session Pod.
                         type: boolean
                       allowMutations:
                         description: |-

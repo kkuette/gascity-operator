@@ -1185,12 +1185,16 @@ what the *transport* needs, and the answers are in the code:
   `cmd/gc/cli_storage_routes.go:394-410`). Whether a unified city can still be created is **U18**.
 - **Mail without `--notify` wakes nothing**; with it, a **running** recipient gets a live nudge, an idle-asleep one
   an explicit wake, a suspended one a queued nudge ([§9.4](#94-switching-mayors-on-and-off)).
-  **From an ordinary staged Pod there is no controller to ask** (no supervisor API URL reaches the Pod unless
-  `spec.supervisor.api.admitSessionPods` is set, default off, in stage 1; `cmd/gc/cmd_commands.go:500-518`; no
-  controller alive and no registry entry there): the wake is skipped
+  **Without `spec.supervisor.api.admitSessionPods` (the default), from an ordinary staged Pod there is no
+  controller to ask** (no supervisor API URL reaches the Pod; `cmd/gc/cmd_commands.go:500-518`; no controller
+  alive and no registry entry there): the wake is skipped
   and the nudge queued locally (`cmd/gc/cmd_nudge.go:1902-1903,2357-2364`), and a `--notify` to a
   **never-started** named session is started **by the calling process, inside the sender's Pod**, because
   nothing owns the start (`cmd/gc/session_template_start.go:224-238`, `cmd/gc/cmd_supervisor_city.go:186-198`).
+  With the field set and a `gc` that knows `GC_K8S_API_URL`, `gc mail send --notify`, `gc session nudge`,
+  `gc session wake` and `gc session reset` from a session Pod go through the supervisor's API; with the API
+  unreachable they fail after the client's timeout (about 30 s when a network rule drops the packets) and
+  `gc mail send --notify` falls back to the queue.
   A Pod that is a **worker site** — a city directory holding `.gc/control-plane.toml`, written by `gc connect`
   — behaves otherwise by design: it records the change in the ledger and "the remote controller acts on the
   recorded change at its next reconcile" (`cmd/gc/control_plane.go:27-35,98-101`; it refuses what needs the

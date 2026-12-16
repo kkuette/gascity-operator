@@ -299,7 +299,10 @@ func TestSupervisorAPISessionPodsValidation(t *testing.T) {
 		{"with verifyKeySecretRef", func(c *gascityv1alpha1.City) {
 			c.Spec.Supervisor.API.AllowMutations, c.Spec.Supervisor.API.VerifyKeySecretRef = true, keyRef("k", "pub")
 		}},
-		{"with local sessions", func(c *gascityv1alpha1.City) {}},
+		{"with local sessions", func(c *gascityv1alpha1.City) {
+			c.Spec.Sessions.Provider = gascityv1alpha1.SessionProviderHybrid
+			c.Spec.Sessions.RemoteMatch = ""
+		}},
 	}
 	for _, tc := range accepted {
 		c := admitCity(t, apiCity(), true)
