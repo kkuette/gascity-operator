@@ -6,10 +6,11 @@
 # below are the ones seen there); the script as a whole has never been run, and
 # neither has the optional "agent in a Pod" step, nor what it now checks (the
 # city volume shared with the session Pod, the City that owns the session Pods,
-# the NetworkPolicies and the events), nor the optional API_PEER step. The
-# volume and the owner need a gc that knows
-# GC_K8S_VOLUME_MOUNTS and GC_K8S_OWNER_REFERENCE (docs/install.md says which gc
-# does). Every step says what you should
+# the skills of the session Pod, the NetworkPolicies and the events), nor the
+# optional API_PEER step. The skills check in step 5b has never been played on a
+# cluster. The volume, the owner and the skills copies need a gc that knows
+# GC_K8S_VOLUME_MOUNTS and GC_K8S_OWNER_REFERENCE and copies the skills
+# (docs/install.md says which gc does). Every step says what you should
 # see; a step that does not show it stops the script and prints what to look at.
 #
 # Usage:
@@ -374,7 +375,7 @@ fi
 
 # ---------------------------------------------------------------------------
 if [ -n "$AGENT_POD" ]; then
-  step "5b. an agent in a Pod" "within 2 minutes a Pod labelled app=gc-agent is Running (about 30 s seen), run by the account $CITY-agent; with IMAGE_PULL_SECRET, that account and the Pod list the Secret"
+  step "5b. an agent in a Pod" "within 2 minutes a Pod labelled app=gc-agent is Running (about 30 s seen), run by the account $CITY-agent; with IMAGE_PULL_SECRET, that account and the Pod list the Secret; each skill entry of /workspace/.claude/skills in the session Pod has a readable SKILL.md (an absent or empty folder is noted and does not fail)"
   # The Pods of sessions are created by gc, in the namespace of the city, with the label app=gc-agent.
   # The session name is new each time, so a start held back by earlier failures does not apply.
   run kubectl -n "$NS" exec "$CITY-0" -c gc -- gc --city "/gc/cities/$CITY" session new "$AGENT_POD" --no-attach --wait-timeout 120s
@@ -410,6 +411,60 @@ if [ -n "$AGENT_POD" ]; then
       || fail "a file written by the session on /workspace is not read from the supervisor" \
         "kubectl -n $NS get pod $AGENT_POD_NAME -o yaml (volumes, volumeMounts)" "the gc of the city image: it must know GC_K8S_VOLUME_MOUNTS"
     k exec "$CITY-0" -c gc -- rm -f "/gc/cities/$CITY/$PROBE_FILE"
+  fi
+
+  # Skills in the session Pod: a recent gc copies each skill tree into the city's
+  # skills folder; an old gc leaves absolute links into the supervisor's cache
+  # that dangle in the Pod (docs/install.md). For the Claude agent the folder is
+  # <city root>/.claude/skills, here /workspace/.claude/skills under the
+  # /workspace mount (docs/install.md:185-190, 214-215). An absent or empty folder
+  # is not a failure (another agent provider uses another folder).
+  # BEGIN check_skills_root
+  check_skills_root() {
+    _csr_root="$1"
+    # The Claude agent's skills folder is <city root>/.claude/skills, under the
+    # /workspace mount of the city in session Pods (docs/install.md:185-190, 214-215).
+    _csr_skills="$_csr_root/.claude/skills"
+    if [ ! -d "$_csr_skills" ]; then
+      printf 'note: %s is absent (no skills folder for this agent, or nothing to check)\n' "$_csr_skills"
+      return 0
+    fi
+    _csr_seen=0
+    for _csr_e in "$_csr_skills"/*; do
+      [ -e "$_csr_e" ] || [ -L "$_csr_e" ] || continue
+      _csr_seen=1
+      if [ -d "$_csr_e" ] && [ -f "$_csr_e/SKILL.md" ] && [ -r "$_csr_e/SKILL.md" ]; then
+        printf 'ok: %s has a readable SKILL.md\n' "${_csr_e##*/}"
+      else
+        printf 'FAIL: %s: no readable SKILL.md; the gc of the image does not copy skills (an old gc leaves links into the supervisor cache that dangle in the Pod)\n' "${_csr_e##*/}"
+        return 1
+      fi
+    done
+    if [ "$_csr_seen" = 0 ]; then
+      printf 'note: %s is empty (no skill entries)\n' "$_csr_skills"
+      return 0
+    fi
+    return 0
+  }
+  # END check_skills_root
+  say "+ the session Pod's skills folder /workspace/.claude/skills: each entry has a readable SKILL.md; an absent or empty folder is noted and does not fail"
+  if [ "$DRY" = 0 ]; then
+    say "+ k exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c \"\$(declare -f check_skills_root); check_skills_root /workspace\""
+    out="$(k exec "$AGENT_POD_NAME" -c "$SESSION_CONTAINER" -- sh -c "$(declare -f check_skills_root); check_skills_root /workspace" 2>&1)" && rc=0 || rc=$?
+    printf '%s\n' "$out"
+    if [ "$rc" = 0 ]; then
+      :
+    elif [ "$rc" = 1 ]; then
+      fail "the session Pod's skills folder has an entry without a readable SKILL.md: $out" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
+        "the gc of the city image: it must copy skills into the city's skills folder (an old gc leaves links into the supervisor cache that dangle in the Pod); docs/install.md"
+    else
+      fail "the skills check could not run in the session Pod (status $rc): $out" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
+        "the session container $SESSION_CONTAINER in the session Pod and docs/install.md"
+    fi
+  else
+    say "+ k exec <session-pod> -c <session-container> -- sh -c \"\$(declare -f check_skills_root); check_skills_root /workspace\""
   fi
 
   # The same policy in the session Pod, when the gc of the image knows GC_K8S_FS_GROUP_CHANGE_POLICY (not
