@@ -1,0 +1,31 @@
+{
+ "format": 1,
+ "mesures": {
+  "taille-code": {
+   "comptes": {
+    "internal/controller/city_k8s_test.go": 989,
+    "internal/controller/city_test.go": 989
+   },
+   "fichiers": [
+    "*.go",
+    "*.sh"
+   ],
+   "sauf": [
+    "zz_generated*"
+   ],
+   "seuil": 800,
+   "type": "lignes"
+  },
+  "taille-documents": {
+   "comptes": {
+    "docs/design.md": 199837,
+    "docs/install.md": 67501
+   },
+   "fichiers": [
+    "*.md"
+   ],
+   "seuil": 40000,
+   "type": "octets"
+  }
+ }
+}
