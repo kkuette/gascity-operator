@@ -41,10 +41,12 @@ func networkPolicyEnabled(c *gascityv1alpha1.City) bool {
 // every Pod of the namespace, the sessions' included, to an API that may
 // accept writes (policies add up: no other policy can take that back). The
 // namespace is then admitted on the agent's port only, and the API port is
-// admitted to the peers of the field, and to no one else. What the sessions'
-// Pods reach in the supervisor's Pod is the agent's port at most: gc listens
-// on no other port of the Pod's address (docs/install.md says how that was
-// established), and nothing in a session's Pod holds the supervisor's address.
+// admitted to the peers of the field and, when admitSessionPods is true, to
+// Pods labelled app=gc-agent of the namespace. What the sessions' Pods reach
+// in the supervisor's Pod is the agent's port at most, and the API port when
+// admitSessionPods is true: gc listens on no other port of the Pod's address
+// (docs/install.md says how that was established), and without
+// admitSessionPods nothing in a session's Pod holds the supervisor's address.
 func supervisorIngressRules(c *gascityv1alpha1.City, operatorNamespace string) []networkingv1.NetworkPolicyIngressRule {
 	tcp := corev1.ProtocolTCP
 	sameNamespace := networkingv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{}}
@@ -75,6 +77,15 @@ func supervisorIngressRules(c *gascityv1alpha1.City, operatorNamespace string) [
 		}
 		rules = append(rules, networkingv1.NetworkPolicyIngressRule{
 			From:  from,
+			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiPort}},
+		})
+	}
+	if api != nil && api.AdmitSessionPods {
+		apiPort := intstr.FromInt32(gascityv1alpha1.SupervisorAPIPort)
+		rules = append(rules, networkingv1.NetworkPolicyIngressRule{
+			From: []networkingv1.NetworkPolicyPeer{{
+				PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{SessionPodLabel: SessionPodLabelValue}},
+			}},
 			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiPort}},
 		})
 	}
