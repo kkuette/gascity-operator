@@ -365,6 +365,27 @@ spec:
                       API opens the supervisor's API to other workloads of the cluster.
                       Absent (the default), the API stays on the Pod's loopback.
                     properties:
+                      admitSessionPods:
+                        description: |-
+                          AdmitSessionPods gives the supervisor the address of its own API Service as
+                          GC_K8S_API_URL (http://<city>-api.<namespace>.svc:8372) and admits the
+                          city's session Pods to the API port 8372, in addition to Peers. gc reads
+                          GC_K8S_API_URL and gives it to each session Pod as
+                          GC_REMOTE_STAGE_API_URL; without it a gc ignores the variable.
+
+                          It is off by default: an existing city must not see its session Pods
+                          admitted to its API by an operator upgrade. With allowMutations and
+                          allowUnverified, any session Pod of any role of any workflow can wake,
+                          reset or stop any session of the city. It is accepted with
+                          verifyKeySecretRef: reads are served, writes from session Pods are refused
+                          by gc, which sends no token from a session Pod (not tried for reads).
+
+                          The operator knows only the label app=gc-agent, so any Pod carrying that
+                          label in the city's namespace is admitted, including another city's
+                          session Pods in the same namespace. With network.networkPolicy: false no
+                          rule is written and nothing bounds the port. Admitting only some agents is
+                          not supported: gc gives one address per city to every session Pod.
+                        type: boolean
                       allowMutations:
                         description: |-
                           AllowMutations lets the API change things (register a city, change its
