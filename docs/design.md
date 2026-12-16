@@ -1896,13 +1896,13 @@ would protect nothing anyway.
 To turn `gc`'s backup off, the user puts the setting in `city.toml`. For `source.git`, that is the
 `city.toml` of their city repository, **before the city is seeded**: the seed is applied once and
 never again (`docs/install.md:170,326-328`). For `source.existing`, that is the `city.toml` of the
-existing directory; adoption writes only the marker (`internal/cityagent/seed.go:45-51`). The
+existing directory; adoption writes only the marker (`internal/cityagent/seed.go:49-55`). The
 operator does not set it today: the seed runs `gc init --from` on the user's repository
-(`internal/cityagent/seed.go:55-110`) or adopts an existing directory without touching it, no code
+(`internal/cityagent/seed.go:59-167`) or adopts an existing directory without touching it, no code
 edits `city.toml`, and the seed overlay of [§10.4](#104-the-city-agent) is planned, not implemented.
 
 For a city that is already seeded, the `city.toml` that counts is the one in the city directory on
-the city's volume: the seed never reads the repository again (`internal/cityagent/seed.go:41-44`)
+the city's volume: the seed never reads the repository again (`internal/cityagent/seed.go:45-48`)
 and the operator writes in the city directory only to seed it (`docs/install.md:175-177`). Put the
 setting there; recreating the city is not needed, and when `gc` applies a change to `city.toml` is
 up to `gc`.
