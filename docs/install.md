@@ -317,43 +317,14 @@ StatefulSet that can never create its Pod, with nothing to read in the status. W
 also makes the Service `<city>-api` and the ConfigMap `<city>-supervisor`; like the others, an object of that name
 that has no owner is taken over, so do not give those names to your own.
 
-**What the seed does.** On the first start, the agent clones the repository (`git clone --depth 1 --branch <ref>`)
-and builds the city directory with two `gc init` passes, so that `gc` can verify the city's beads store
-(`gc doctor --check beads-store` reports `store accessible`, not the slower fork-per-operation fallback):
-
-1. **First pass**, into `/gc/seed-tmp/first-pass` (never the city directory): `gc init --from <clone>/<path>
-   /gc/seed-tmp/first-pass --no-start --skip-provider-readiness --beads-target external --beads-transport direct
-   --dolt-host <the Dolt Service> --dolt-port 3307 --dolt-database <db>`. It creates the database and its identity.
-   The agent reads `project_id` from `.beads/metadata.json` of that directory.
-2. **Second pass**, into `/gc/cities/<name>`: the same `gc init --from`, without the two `--beads-*` flags and with
-   `--dolt-project-id <that project_id>`. It adopts the database and gives the city a canonical endpoint
-   (`gc.endpoint_origin: city_canonical` in `.beads/config.yaml`, a `[dolt]` table in `city.toml`).
-
-Both passes run with `GC_BEADS_TARGET`, `GC_BEADS_TRANSPORT` and `GC_BEADS_PROJECT_ID` removed from the agent's
-environment: `gc` reads them when the matching flag is absent, so they have no effect on the seed, whatever the
-supervisor's `env`, a Secret in `envFrom` or the image sets.
-
-Only then does it write the marker (`/gc/state/city-agent/seeded`); it never seeds again, whatever happens to the
-Pod. The first pass leaves no city, registry entry or process outside its directory (only per-user files under `HOME`:
-the event queues of `bd` and `dolt` and the pack cache of `gc`, each with its lock file, which nothing holds once the
-command ended), and `/gc/seed-tmp` is removed at the start of every attempt and at its end. If the agent dies in the middle, the next start removes what
-the interrupted seed left and starts over with both passes: the first pass on a database that already exists
-reports the identity the database already has, so no second database and no second identity appear. With
-`source.existing` it never removes anything. A clone that cannot be made, or a `gc init` that fails, is retried
-every minute, and the message appears in `status.lastError`, which names the pass (`first pass`, `second pass`) or
-the identity read. Limits: 5 minutes for the clone, 10 for each `gc init` pass, 5 for `gc register`: the defaults
-of the agent's flags, not yet settable from the `City`. The second pass does not check the identity or the
-database itself: if `gc doctor --check beads-store` does not report `store accessible` on a new city, look at
-the log of both passes.
-
-A city seeded by an older operator (one `gc init` with the two `--beads-*` flags into the city directory) stays on
-the fallback: it cannot be converted in place (`gc beads city use-external` refuses it). It has to be seeded again,
-and the seed runs only when the marker is absent: changing `dolt.database` on the existing `City` seeds nothing. Delete
-the `City` **and its claim** (`data-<city>-0`, section 7, "Delete a `City`"), then create it again. With the same
-`dolt.database` the first pass adopts the database the older seed made, with its identity, and keeps its beads
-(`hack/seed-store-proof.sh`, "re-seed over the kept database": a bead written before the re-seed is read back after it,
-by SQL and by `bd show`; `store accessible`, one database, one identity). A new
-`dolt.database` leaves the beads in the old database, which nothing uses any more; dropping the database first loses them.
+**What the seed does.** On the first start, the agent clones the repository (`git clone --depth 1 --branch <ref>`),
+and builds the city directory in two `gc init` passes: a first with `--beads-target external --beads-transport
+direct` creates the database, a second with `--dolt-project-id <that project_id>` adopts it ([seeding.md](seeding.md)).
+It then writes a marker (`/gc/state/city-agent/seeded`) and never seeds again, whatever happens to the
+Pod. If it dies in the middle, the next start removes what the interrupted seed left and starts over; with
+`source.existing` it never removes anything. A clone that cannot be made, or `gc init` that fails, is retried
+every minute, and the message appears in `status.lastError`. Limits: 5 minutes for the clone, 10 per `gc init` pass,
+5 for `gc register`: the defaults of the agent's flags, not yet settable from the `City`.
 
 ### Letting another workload reach the city's API
 
@@ -661,8 +632,7 @@ kubectl -n example logs example-city-0 -c gc
 | orders that fail in waves after each session creation, sessions slow to start, `missing bundled pack cache marker` or `synthetic cache is invalid` in the log | the pack cache is on a network file system: a Pod made by an older operator keeps it on the city volume. Compare `df /gc/home/.gc/cache` with `df /gc` in the Pod: they must not be the same file system. See "The pack cache" in section 4 |
 | the city does not open after a restart, `remote import ... is locked but not cached` in the log | the city imports from a real remote, and the cache (an `emptyDir`) is empty after the restart: run `gc import install` in the Pod, or import the pack by path (section 4, "The pack cache") |
 | `Failed`, reason `ReservedEnv` | `supervisor.env` sets a name the operator owns (the message lists them, never their values) |
-| `Seeding` for a long time, `lastError` set | `kubectl logs example-city-0 -c gc`: the clone or `gc init` output is there, and `lastError` names the step: `gc init (first pass)`, the identity read of the first pass, or `gc init (second pass)`. Private repository: `credentialsSecretRef`. `gc init --from` refuses some sources (a `city.toml` that reserves a bead prefix, for instance) |
-| `gc doctor --check beads-store` reports `BdStore fallback` | the city was seeded by an older operator, with a single `gc init`: the store works but `gc` cannot verify it, and it cannot be converted in place. Delete the `City` and its claim, then create it again with the same `dolt.database`: the seed adopts the database and keeps its beads. Changing `dolt.database` on the existing `City` seeds nothing, because the marker is still there (section 4, "What the seed does"; section 7, "Delete a `City`") |
+| `Seeding` for a long time, `lastError` set | `kubectl logs example-city-0 -c gc`: the clone or `gc init` output is there. Private repository: `credentialsSecretRef`. `gc init --from` refuses some sources (a `city.toml` that reserves a bead prefix, for instance) |
 | `Degraded`, `lastError` "register failed" | `gc register` did not succeed and the supervisor does not list the city. The agent tries again every minute. Look at the log |
 | `Starting`, `SupervisorRunning` flips | `gc supervisor run` keeps exiting: the log has its reason (`gc` of `main` wants Dolt 2.6.0 or newer on the `PATH`, and a Dolt identity, which the agent sets) |
 | `Degraded`, `lastError` "another gc supervisor run holds the place: stopping it" | a `gc supervisor run` that is not the agent's child was found in the Pod (`gc register`, or any `gc` command, starts a detached one when it finds none, for instance while the supervisor is being stopped). The agent stops it (SIGTERM, then SIGKILL after `--stop-timeout`) and starts its own: the message goes by itself, `supervisorRestarts` does not count that. If it stays with "does not stop", the process is stuck: delete the Pod. In a healthy Pod there is one `gc supervisor run`, and its PID is `supervisorPid` on `/state` |
@@ -744,13 +714,12 @@ maintainers.
 ## What the operator asks of `gc`
 
 Read from the code of `gc` v1.5.1 and `main` (`a34ec5761`). The run of `hack/e2e.sh` used `gc` built from
-`main` in December 2026; nothing was run against v1.5.1. `hack/seed-store-proof.sh` was run with `gc` built from the
-`ville/main` branch of the fork (section 2), not from `main`.
+`main` in December 2026; nothing was run against v1.5.1.
 
 | What the operator or the agent relies on | v1.5.1 | `main` |
 |---|---|---|
 | `gc supervisor run`, API on `127.0.0.1:8372`: `GET /health` with `version`, `GET /v0/cities`, `GET /v0/city/<name>/health` (404 until open) | yes | yes |
-| `gc init --from DIR TARGET --name --skip-provider-readiness --no-start --beads-target external --beads-transport direct --dolt-host/port/database` for the first seed pass, then the same without the two `--beads-*` flags and with `--dolt-project-id` for the second (`--no-start` skips registration and supervisor start) | flags present (`--dolt-project-id` too) | flags present (read in the code; the proof ran on `ville/main`) |
+| `gc init --from DIR TARGET --name --skip-provider-readiness --no-start --beads-target external --beads-transport direct --dolt-host/port/database` (`--no-start` skips registration and supervisor start) | flags present | yes |
 | `gc register DIR --name N`: registers before its final `HOME` check | may exit non-zero when `HOME` differs from the passwd home; tolerated | same check |
 | `$HOME/.gc/supervisor.toml` (`bind`, `port`, `allow_mutations`, `allowed_hosts`, `write_auth_required`, `write_auth_allow_unverified`) and `GC_CITY_WRITE_PUBKEY`, read once at start; a non-loopback bind with `allow_mutations` and neither a key nor the acknowledgement is refused at boot; a request whose `Host` is not listed gets 421. Used only with `spec.supervisor.api` | keys present (read in the code, not run) | present, and the same on `ville/main` |
 | `GC_SUPERVISOR_PRESERVE_SESSIONS_ON_SIGNAL`: SIGTERM keeps the sessions | present | present |
