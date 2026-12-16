@@ -274,7 +274,8 @@ the city all the same; the supervisor then retries the load by itself, after 10 
 minutes, and starts over when `city.toml` changes. Nothing fetches the import for it. Keep a city on this operator
 free of remote imports, or run `gc import install` in the Pod (network needed) after each restart.
 
-The sessions' Pods need no shared cache either, and the city must be written so that they need none:
+The sessions' Pods need no shared cache to load packs either, and the city must be written so that they need none
+(the skills are a separate matter, see "Skills in the sessions' Pods" below):
 
 - pin the built-in imports on the canonical version of the `gc` of the image. `gc doctor` reports an older pin as
   "superseded"; `gc doctor --fix` re-pins it offline, but it rewrites the whole `city.toml` and drops its comments;
@@ -282,7 +283,25 @@ The sessions' Pods need no shared cache either, and the city must be written so 
   cache, and a path is not.
 
 `GC_HOME` is not passed to the sessions' Pods by the `gc` of `main`: they use the `HOME` of their image, and their
-cache is in the Pod, built from the binary there, which is why the two rules above are enough.
+cache is in the Pod, built from the binary there, which is why the two rules above are enough for loading packs.
+
+**Skills in the sessions' Pods.** With a recent `gc` (one that knows those copies), when the runtime says the
+session sees the city root through a shared volume (the Kubernetes runtime with `mountCityVolume: true`, see "The
+sessions' Pods: volume, user, owner" above), `gc` copies each skill tree into the city's skills folder instead of
+placing a link into its cache. Each entry of the folder is then a directory holding its `SKILL.md`, with no link
+underneath; the supervisor's pack cache does not exist in the Pod and is not needed. Dangling links left by an
+older `gc` are replaced by copies at supervisor start. A skill added to the pack arrives when the configuration
+reloads, a modified one is refreshed, a removed one is pruned; a skill placed by hand in the same folder is neither
+overwritten nor pruned. `gc` keeps `.gc-skill-ownership.json` in the skills folder and, when the city root is a git
+repository, a block in `.git/info/exclude` so that the copies are not taken by `git add`. For a Claude agent the
+skills folder is `<city root>/.claude/skills`, hence `/workspace/.claude/skills` in a session Pod under the
+documented `/workspace` mount above; other agent providers use another folder.
+
+With an older `gc`, the entries of the skills folder are absolute links into the supervisor's cache and dangle in
+every session Pod: the agent loads no skill, although its prompt announces them, and no operator setting works
+around it. A known limitation of the copies: an agent-specific skill (`agents/<name>/skills/`) does not arrive in
+the folder when two agents share the same working directory. The copies need a `gc` that knows them; there is no
+other setting on the operator's side.
 
 ### NetworkPolicies
 
@@ -710,6 +729,11 @@ access mode and `cityMountPath` work all the same; what needs the variables is t
 `GC_K8S_FS_GROUP_CHANGE_POLICY` is not upstream yet either. With a `gc` that ignores it, the sessions' Pods are made
 without `fsGroupChangePolicy` and the kubelet walks the volume for each of them; `hack/e2e.sh` with `AGENT_POD` only
 warns about it.
+
+The operator also relies on a `gc` that resolves the runtime for its skill checks as `GC_SESSION` first, then
+`[session] provider` (section 2.1 of `docs/runtime-pack.md`), and that copies skill trees into the city's skills folder when
+the runtime says the session sees the city root through a shared volume. A `gc` without those copies leaves
+dangling links in session Pods (see "The pack cache" in section 4).
 
 With `v1.5.1`, a city whose sessions need Secrets in their Pods has no `city.toml` way to say so; local sessions
 (`Hybrid` without `remoteMatch`) inherit the supervisor's environment and do not need it.
