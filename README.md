@@ -46,7 +46,9 @@ One `City` and one `DoltCluster` per namespace. A second one is refused, with a 
 
 The operator describes and Kubernetes does: it starts the supervisor only, and tells `gc` by environment
 variables what the sessions' Pods need (the city's volume on `/workspace`, the user of the supervisor, the `City`
-as their owner, so that deleting it removes them). It also makes the city's NetworkPolicies (two, on by default),
+as their owner, so that deleting it removes them; with `spec.supervisor.api.admitSessionPods` it also gives the
+supervisor `GC_K8S_API_URL` and admits its session Pods to the API port, which needs a `gc` that knows the
+variable). It also makes the city's NetworkPolicies (two, on by default),
 writes events on the `City`, and lets you choose the volume's access mode. The sessions' volume and owner need a
 `gc` that knows `GC_K8S_VOLUME_MOUNTS` and `GC_K8S_OWNER_REFERENCE`: neither is upstream yet, both are in the
 `ville/main` branch of the fork. See
@@ -117,10 +119,58 @@ These are left out of stage 1 on purpose; they depend on changes in `gc` or on s
 - Sweeping terminated session Pods.
 - An orchestrated version update, `versions.gc`, drift detection.
 - Several cities per namespace, a `DoltCluster` of another namespace, an external Dolt.
-- An admission webhook, a Helm chart, backups.
+- An admission webhook, a Helm chart. Backups are not implemented by the operator: see [Backups](#backups).
 - `source.configMap`, `suspend`, `deletionPolicy`, finalizers. **Deleting a `City` keeps its volume** (the
   retention of a StatefulSet's claims): delete it by hand if you want it gone.
 - ssh git sources, pinning the seed to a commit (only a branch or a tag).
+
+## Backups
+
+**An operator-managed city has no working backup today.** The operator creates no snapshot, no CronJob and no
+backup volume, and the API has no backup field (the `DoltCluster` and `City` types of `api/v1alpha1`; no
+`backup` in `config/` or `dist/`). A city is backed up only if you take volume snapshots of the Dolt volume
+and of the city volume with your own tool.
+
+`gc`'s own backup does not work in this topology. Its `mol-dog-backup` order runs every 6 hours in the city
+and backs up to `<city>/.dolt-backup`, a path resolved by the Dolt server in its own Pod. That Pod mounts only
+the data claim at `/var/lib/dolt` and an `emptyDir` at `/tmp`, with a read-only root filesystem (the
+`DoltStatefulSet` function of `internal/controller/dolt_resources.go`): the city path does not exist there and
+cannot be created. A backup in the same Pod and the same volume as the data would protect nothing anyway.
+
+To turn `gc`'s backup off, put the setting in `city.toml`. For `source.git`, that is the `city.toml` of your
+city repository, **before the city is seeded**: the seed is applied once and never again (the seed of
+`internal/cityagent/seed.go`; `docs/install.md`, section "What the seed does"). For `source.existing`, that
+is the `city.toml` of the existing directory. The operator does not set it: the seed runs `gc init --from`
+on your repository (`source.git`) or adopts an existing directory without touching it (`source.existing`),
+and no code edits `city.toml`.
+
+For a city that is already seeded, the `city.toml` that counts is the one in the city directory on the
+city's volume: the seed never reads the repository again and the operator writes in the city directory only
+to seed it (the seed of `internal/cityagent/seed.go`; `docs/install.md`, section "A Dolt and a city"). Put
+the setting there; recreating the city is not needed, and when `gc` applies a change to `city.toml` is up to
+`gc`.
+
+- **Recent `gc`**, with a version that knows the setting. In `city.toml`, under `[dolt]`:
+
+  ```toml
+  [dolt]
+  backup = "external"
+  ```
+
+  Admitted values are absent or `"managed"`, and `"external"`; any other value fails loading. With
+  `"external"`, `gc` no longer launches the backup order (it reports this once as inapplicable), and its
+  backup doctor checks answer OK with a message saying the backup is assumed to be made outside `gc`. This
+  setting requires a `gc` that knows it; at the time of writing it is not in a published version.
+- **Older `gc`**, which does not know the setting. The only way is in `city.toml`:
+
+  ```toml
+  [orders]
+  skip = ["mol-dog-backup"]
+  ```
+
+  This leaves the backup warnings of the doctor.
+
+`docs/design.md` §13 ("State and backup") has the design and the full code-backed explanation.
 
 ## Known limits
 

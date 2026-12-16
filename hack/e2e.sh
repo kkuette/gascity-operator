@@ -6,7 +6,12 @@
 # below are the ones seen there); the script as a whole has never been run, and
 # neither has the optional "agent in a Pod" step, nor what it now checks (the
 # city volume shared with the session Pod, the City that owns the session Pods,
-# the NetworkPolicies and the events), nor the optional API_PEER step. The
+# the NetworkPolicies and the events), nor the optional API_PEER step, nor the
+# optional check 5d (when AGENT_POD and API_PEER are both set, the City sets
+# spec.supervisor.api.admitSessionPods: true, and step 5d checks that the session
+# Pod carries GC_REMOTE_STAGE_API_URL equal to the API Service address and that
+# gc session list in it does not say the session that runs it is asleep; the
+# shape of gc session list has not been seen on a cluster). The
 # volume and the owner need a gc that knows
 # GC_K8S_VOLUME_MOUNTS and GC_K8S_OWNER_REFERENCE (docs/install.md says which gc
 # does). Every step says what you should
@@ -40,8 +45,11 @@
 #                     its city.toml, with its provider declared too: [providers.x]
 #                     base = "builtin:x") whose sessions must run as Pods. Sets
 #                     sessions.remoteMatch to that name (a session goes to a Pod when
-#                     its name contains it) and adds step 5b, which starts one session
-#                     and waits for its Pod. Unset: the step is skipped.
+#                     its name contains it) and adds step 5b, which starts one session,
+#                     waits for its Pod and checks the skills of the session Pod (the
+#                     skills check has never been played on a cluster). The volume, the
+#                     owner and the skills copies each need a gc that knows or does it
+#                     (docs/install.md says what each needs). Unset: the step is skipped.
 #   STORAGE_CLASS     optional. storageClassName of the city's volume (supervisor.storage). Unset:
 #                     the cluster's default class. The Dolt volume always uses the default class.
 #   ACCESS_MODE       optional, ReadWriteOnce (the default) or ReadWriteMany. Use ReadWriteMany with a
@@ -51,8 +59,10 @@
 #                     app=e2e-peer), and adds step 5c: a Pod with that label reads the
 #                     supervisor's API at /v0/cities and cannot write, and a Pod without it
 #                     reaches the agent's port but not the API's. The last part needs a cluster
-#                     that enforces NetworkPolicies. Unset: the City has no API and the step is
-#                     skipped.
+#                     that enforces NetworkPolicies. With AGENT_POD as well, the City also
+#                     sets admitSessionPods: true and step 5d runs (the session Pod's
+#                     GC_REMOTE_STAGE_API_URL and gc session list). Unset: the City has no
+#                     API and the step is skipped.
 #   API_PEER_IMAGE    optional. An image with curl for those two Pods (default
 #                     curlimages/curl:8.11.1); it must be pullable from the cluster.
 #   NS                namespace of the test (default: gascity-e2e).
@@ -284,6 +294,9 @@ fi
 [ -n "${MODEL_SECRET:-}" ] && CITY_LINES+=("    envFrom:" "      - secretRef: {name: ${MODEL_SECRET}}")
 # The supervisor's API, read-only, for the Pods labelled app=e2e-peer (step 5c).
 [ -n "$API_PEER" ] && CITY_LINES+=("    api:" "      peers:" "      - podSelector: {matchLabels: {app: e2e-peer}}")
+# With a session Pod too, the City admits its session Pods (label app=gc-agent) to the API port and gives
+# the supervisor the API address (step 5d).
+[ -n "$API_PEER" ] && [ -n "$AGENT_POD" ] && CITY_LINES+=("      admitSessionPods: true")
 # sessions.k8s.imagePullSecrets is left empty on purpose: it defaults to the supervisor's.
 [ -n "$AGENT_POD" ] && CITY_LINES+=("  sessions:" "    provider: Hybrid" "    remoteMatch: ${AGENT_POD}")
 CITY_YAML="$(printf '%s\n' "${CITY_LINES[@]}")"
@@ -374,7 +387,7 @@ fi
 
 # ---------------------------------------------------------------------------
 if [ -n "$AGENT_POD" ]; then
-  step "5b. an agent in a Pod" "within 2 minutes a Pod labelled app=gc-agent is Running (about 30 s seen), run by the account $CITY-agent; with IMAGE_PULL_SECRET, that account and the Pod list the Secret"
+  step "5b. an agent in a Pod" "within 2 minutes a Pod labelled app=gc-agent is Running (about 30 s seen), run by the account $CITY-agent; with IMAGE_PULL_SECRET, that account and the Pod list the Secret; each skill entry of /workspace/.claude/skills in the session Pod has a readable SKILL.md (an absent or empty folder is noted and does not fail)"
   # The Pods of sessions are created by gc, in the namespace of the city, with the label app=gc-agent.
   # The session name is new each time, so a start held back by earlier failures does not apply.
   run kubectl -n "$NS" exec "$CITY-0" -c gc -- gc --city "/gc/cities/$CITY" session new "$AGENT_POD" --no-attach --wait-timeout 120s
@@ -410,6 +423,70 @@ if [ -n "$AGENT_POD" ]; then
       || fail "a file written by the session on /workspace is not read from the supervisor" \
         "kubectl -n $NS get pod $AGENT_POD_NAME -o yaml (volumes, volumeMounts)" "the gc of the city image: it must know GC_K8S_VOLUME_MOUNTS"
     k exec "$CITY-0" -c gc -- rm -f "/gc/cities/$CITY/$PROBE_FILE"
+  fi
+
+  # Skills in the session Pod: a recent gc copies each skill tree into the city's
+  # skills folder; an old gc leaves absolute links into the supervisor's cache
+  # that dangle in the Pod (docs/install.md). For the Claude agent the folder is
+  # <city root>/.claude/skills, here /workspace/.claude/skills under the
+  # /workspace mount (docs/install.md:185-190, 214-215). An absent or empty folder
+  # is not a failure (another agent provider uses another folder).
+  # BEGIN check_skills_root
+  check_skills_root() {
+    _csr_root="$1"
+    # The Claude agent's skills folder is <city root>/.claude/skills, under the
+    # /workspace mount of the city in session Pods (docs/install.md:185-190, 214-215).
+    _csr_skills="$_csr_root/.claude/skills"
+    if [ ! -d "$_csr_skills" ]; then
+      printf 'note: %s is absent (no skills folder for this agent, or nothing to check)\n' "$_csr_skills"
+      return 0
+    fi
+    _csr_seen=0
+    _csr_bad=0
+    for _csr_e in "$_csr_skills"/*; do
+      [ -e "$_csr_e" ] || [ -L "$_csr_e" ] || continue
+      # A plain file next to the skills (a note left by hand) is not a skill.
+      [ -d "$_csr_e" ] || [ -L "$_csr_e" ] || continue
+      _csr_seen=1
+      if [ -d "$_csr_e" ] && [ -f "$_csr_e/SKILL.md" ] && [ -r "$_csr_e/SKILL.md" ]; then
+        printf 'ok: %s has a readable SKILL.md\n' "${_csr_e##*/}"
+      else
+        _csr_bad=1
+        if [ -L "$_csr_e" ] && [ ! -e "$_csr_e" ]; then
+          printf 'FAIL: %s: no readable SKILL.md; the gc of the image does not copy skills (an old gc leaves links into the supervisor cache that dangle in the Pod)\n' "${_csr_e##*/}"
+        else
+          printf 'FAIL: %s: no readable SKILL.md (check the owner and mode of the entry)\n' "${_csr_e##*/}"
+        fi
+      fi
+    done
+    if [ "$_csr_bad" = 1 ]; then
+      return 3
+    fi
+    if [ "$_csr_seen" = 0 ]; then
+      printf 'note: %s is empty (no skill entries)\n' "$_csr_skills"
+      return 0
+    fi
+    return 0
+  }
+  # END check_skills_root
+  say "+ the session Pod's skills folder /workspace/.claude/skills: each entry has a readable SKILL.md; an absent or empty folder is noted and does not fail"
+  if [ "$DRY" = 0 ]; then
+    say "+ k exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c \"\$(declare -f check_skills_root); check_skills_root /workspace\""
+    out="$(k exec "$AGENT_POD_NAME" -c "$SESSION_CONTAINER" -- sh -c "$(declare -f check_skills_root); check_skills_root /workspace" 2>&1)" && rc=0 || rc=$?
+    printf '%s\n' "$out"
+    if [ "$rc" = 0 ]; then
+      :
+    elif [ "$rc" = 3 ]; then
+      fail "the session Pod's skills folder has an entry without a readable SKILL.md" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
+        "the gc of the city image: it must copy skills into the city's skills folder (an old gc leaves links into the supervisor cache that dangle in the Pod); docs/install.md"
+    else
+      fail "the skills check could not run in the session Pod (status $rc)" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- sh -c 'ls -la /workspace/.claude/skills'" \
+        "the session container $SESSION_CONTAINER in the session Pod and docs/install.md"
+    fi
+  else
+    say "+ k exec <session-pod> -c <session-container> -- sh -c \"\$(declare -f check_skills_root); check_skills_root /workspace\""
   fi
 
   # The same policy in the session Pod, when the gc of the image knows GC_K8S_FS_GROUP_CHANGE_POLICY (not
@@ -493,6 +570,70 @@ if [ -n "$API_PEER" ]; then
 else
   say ""
   say "== 5c. the supervisor's API, for a peer: skipped (set API_PEER=1 to run it)"
+fi
+
+# ---------------------------------------------------------------------------
+if [ -n "$AGENT_POD" ] && [ -n "$API_PEER" ]; then
+  API_SERVICE_URL="http://$CITY-api.$NS.svc:8372"
+  step "5d. the supervisor's API from a session Pod" "the session Pod carries GC_REMOTE_STAGE_API_URL=http://$CITY-api.$NS.svc:8372; gc session list in it does not say the session that runs it is asleep"
+  # The session Pod is the one step 5b started (label app=gc-agent): its first container, and the session
+  # name from the Pod label gc-session (the label gc sets on session Pods). The output shape of gc session
+  # list was not seen on a cluster in this workflow (see the header): the check reads the session's own
+  # line and looks for "asleep" there, case-insensitive.
+  if [ "$DRY" = 0 ]; then
+    AGENT_POD_NAME="$(k get pods -l app=gc-agent -o 'jsonpath={.items[0].metadata.name}')"
+    SESSION_CONTAINER=""
+    SESSION_NAME=""
+    if [ -n "$AGENT_POD_NAME" ]; then
+      SESSION_CONTAINER="$(k get pod "$AGENT_POD_NAME" -o 'jsonpath={.spec.containers[0].name}')"
+      SESSION_NAME="$(k get pod "$AGENT_POD_NAME" -o 'jsonpath={.metadata.labels.gc-session}')"
+    fi
+  else
+    AGENT_POD_NAME="<session-pod>"
+    SESSION_CONTAINER="<session-container>"
+    SESSION_NAME="<session-name>"
+  fi
+  if [ "$DRY" = 0 ] && [ -z "$AGENT_POD_NAME" ]; then
+    fail "no session Pod labelled app=gc-agent" "kubectl -n $NS get pods -l app=gc-agent -o yaml"
+  fi
+  # (a) the session Pod carries the API Service's address.
+  say "+ printenv GC_REMOTE_STAGE_API_URL in the session container $SESSION_CONTAINER of $AGENT_POD_NAME is $API_SERVICE_URL"
+  runsh "kubectl -n '$NS' exec '$AGENT_POD_NAME' -c '$SESSION_CONTAINER' -- printenv GC_REMOTE_STAGE_API_URL"
+  if [ "$DRY" = 0 ]; then
+    GOT_API_URL="$(k exec "$AGENT_POD_NAME" -c "$SESSION_CONTAINER" -- printenv GC_REMOTE_STAGE_API_URL 2>/dev/null || true)"
+    [ "$GOT_API_URL" = "$API_SERVICE_URL" ] \
+      || fail "the session Pod $AGENT_POD_NAME does not carry GC_REMOTE_STAGE_API_URL=$API_SERVICE_URL (got: '${GOT_API_URL}')" \
+        "kubectl -n $NS get pod $AGENT_POD_NAME -o yaml" \
+        "kubectl -n $NS get statefulset $CITY -o yaml (the supervisor's env: GC_K8S_API_URL)"
+  fi
+  # (b) gc session list in the session Pod reports the true state of the session that runs the command.
+  say "+ gc --city /workspace session list in the session container $SESSION_CONTAINER of $AGENT_POD_NAME lists the session $SESSION_NAME and does not say it is asleep"
+  runsh "kubectl -n '$NS' exec '$AGENT_POD_NAME' -c '$SESSION_CONTAINER' -- gc --city /workspace session list"
+  if [ "$DRY" = 0 ]; then
+    SESSION_LIST="$(k exec "$AGENT_POD_NAME" -c "$SESSION_CONTAINER" -- gc --city /workspace session list 2>&1)" \
+      || fail "gc session list failed in the session Pod $AGENT_POD_NAME" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- gc --city /workspace session list" \
+        "kubectl -n $NS get networkpolicy $CITY-supervisor -o yaml" \
+        "kubectl -n $NS logs $CITY-0 -c gc"
+    [ -n "$SESSION_NAME" ] \
+      || fail "the session Pod $AGENT_POD_NAME has no gc-session label" \
+        "kubectl -n $NS get pod $AGENT_POD_NAME -o yaml"
+    SESSION_LINE="$(grep -F "$SESSION_NAME" <<<"$SESSION_LIST" || true)"
+    [ -n "$SESSION_LINE" ] \
+      || fail "gc session list does not list the session $SESSION_NAME: $SESSION_LIST" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- gc --city /workspace session list" \
+        "kubectl -n $NS get networkpolicy $CITY-supervisor -o yaml" \
+        "kubectl -n $NS logs $CITY-0 -c gc"
+    if grep -qi 'asleep' <<<"$SESSION_LINE"; then
+      fail "gc session list says the session $SESSION_NAME is asleep: $SESSION_LINE" \
+        "kubectl -n $NS exec $AGENT_POD_NAME -c $SESSION_CONTAINER -- gc --city /workspace session list" \
+        "kubectl -n $NS get networkpolicy $CITY-supervisor -o yaml" \
+        "kubectl -n $NS logs $CITY-0 -c gc"
+    fi
+  fi
+else
+  say ""
+  say "== 5d. the supervisor's API from a session Pod: skipped (requires AGENT_POD and API_PEER)"
 fi
 
 # ---------------------------------------------------------------------------

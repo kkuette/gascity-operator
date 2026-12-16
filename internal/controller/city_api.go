@@ -48,6 +48,10 @@ const (
 	// The variables gc reads for writes. The operator sets them from the
 	// field, so a City that sets the field may not set them itself.
 	envWritePubKey = "GC_CITY_WRITE_PUBKEY"
+
+	// The API Service's address, which gc reads and passes to its session Pods
+	// as GC_REMOTE_STAGE_API_URL. Set only when admitSessionPods is true.
+	envK8sAPIURL = "GC_K8S_API_URL"
 )
 
 // apiOwnedEnv are the names the operator sets, or that would contradict what
@@ -80,6 +84,14 @@ func SupervisorAPIHosts(c *gascityv1alpha1.City) []string {
 		svc + "." + c.Namespace + ".svc",
 		svc + "." + c.Namespace + ".svc.cluster.local",
 	}
+}
+
+// SupervisorAPIURL is the address a session Pod uses to reach the supervisor's
+// API: the Service's .svc name with port 8372, in the literal form gc's api_url
+// accepts (scheme http, one host, port; nothing else). It is the third name of
+// SupervisorAPIHosts, which works whatever the cluster's domain is.
+func SupervisorAPIURL(c *gascityv1alpha1.City) string {
+	return fmt.Sprintf("http://%s.%s.svc:%d", SupervisorAPIServiceName(c.Name), c.Namespace, gascityv1alpha1.SupervisorAPIPort)
 }
 
 // SupervisorConfigTOML is the supervisor.toml of a city that sets
@@ -165,9 +177,10 @@ func apiEnv(c *gascityv1alpha1.City) []corev1.EnvVar {
 }
 
 // apiPodParts adds to the supervisor's container and Pod what the field needs:
-// the API port, the key's reference, supervisor.toml (read-only, on the path gc
-// reads) and the hash of that file on the template. It changes nothing when the
-// field is absent.
+// the API port, the key's reference, the API Service's address when
+// admitSessionPods is true, supervisor.toml (read-only, on the path gc reads)
+// and the hash of that file on the template. It changes nothing when the field
+// is absent.
 func apiPodParts(c *gascityv1alpha1.City, container *corev1.Container, tmpl *corev1.PodTemplateSpec) {
 	if apiSpec(c) == nil {
 		return
@@ -176,6 +189,9 @@ func apiPodParts(c *gascityv1alpha1.City, container *corev1.Container, tmpl *cor
 		Name: SupervisorAPIPortName, ContainerPort: gascityv1alpha1.SupervisorAPIPort, Protocol: corev1.ProtocolTCP,
 	})
 	container.Env = append(container.Env, apiEnv(c)...)
+	if a := apiSpec(c); a.AdmitSessionPods {
+		container.Env = append(container.Env, corev1.EnvVar{Name: envK8sAPIURL, Value: SupervisorAPIURL(c)})
+	}
 	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
 		Name: supervisorConfigVolume, MountPath: SupervisorConfigPath, SubPath: SupervisorConfigFile, ReadOnly: true,
 	})
