@@ -435,6 +435,8 @@ if [ -n "$AGENT_POD" ]; then
     _csr_bad=0
     for _csr_e in "$_csr_skills"/*; do
       [ -e "$_csr_e" ] || [ -L "$_csr_e" ] || continue
+      # A plain file next to the skills (a note left by hand) is not a skill.
+      [ -d "$_csr_e" ] || [ -L "$_csr_e" ] || continue
       _csr_seen=1
       if [ -d "$_csr_e" ] && [ -f "$_csr_e/SKILL.md" ] && [ -r "$_csr_e/SKILL.md" ]; then
         printf 'ok: %s has a readable SKILL.md\n' "${_csr_e##*/}"
