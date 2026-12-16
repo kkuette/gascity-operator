@@ -1,0 +1,55 @@
+# Maintenance ratchet: the counts in entretien/comptes.json must not rise.
+# The script and the baseline are read from the default branch, never from the
+# merge request under test; the type::entretien label opens the maintenance guard.
+# The script block below is copied verbatim from the shared script at commit
+# 855b9796fa22b1ada3d40a2d5dbd9a87c0689cbf and must not be modified here.
+entretien:
+  image: python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - |
+      set -euo pipefail
+      # Ce job entre dans un dépôt par une SECONDE MR, une fois la copie du script et la référence sur la branche
+      # principale : la première MR ne trouverait pas entretien/cliquet.py sur la principale, et le job tomberait.
+      # Pas de CI_DEFAULT_BRANCH, pas de garde : le job tombe plutôt que de se passer d'elle.
+      B="${CI_DEFAULT_BRANCH:?CI_DEFAULT_BRANCH inconnue : le job ne se joue pas sans la branche principale}"
+      T="$(mktemp -d)"
+      # Le job juge la MR telle qu'elle sera fusionnée : la pointe de la branche principale, fusionnée sans commit dans ce
+      # clone jetable. Le refspec explicite donne origin/$B même à un clone qui n'a tiré que la branche de la MR.
+      git fetch -q --depth 1 origin "+refs/heads/$B:refs/remotes/origin/$B"
+      git rev-parse --verify -q "origin/$B^{commit}" > /dev/null
+      # Le clone est superficiel : --deepen recule toutes ses limites (branche de la MR et principale) de 100 commits, jusqu'à
+      # la base commune, 10 fois au plus. Jamais --allow-unrelated-histories : ce serait fusionner contre une base vide.
+      PALIERS=0
+      until git merge-base HEAD "origin/$B" > /dev/null; do
+        if [ "$PALIERS" -eq 10 ]; then
+          echo "cliquet : historique trop court : pas de base commune entre la MR et origin/$B à 1000 commits de leurs pointes ; rebase la MR sur origin/$B, ou relève le palier du job" >&2
+          exit 2
+        fi
+        git fetch -q --deepen 100 origin "+refs/heads/$B:refs/remotes/origin/$B"
+        PALIERS=$((PALIERS + 1))
+      done
+      # git demande une identité même sans commit, et un runner n'en a pas : une identité neutre, pour cette seule commande.
+      # Les messages d'une fusion réussie sont écartés ; ceux d'un échec sont rendus.
+      if ! git -c user.name=cliquet -c user.email=cliquet@example.invalid merge -q --no-ff --no-commit "origin/$B" > "$T/fusion.txt" 2>&1; then
+        if [ -n "$(git ls-files -u)" ]; then
+          echo "cliquet : la MR est en conflit avec origin/$B ($(git diff --name-only --diff-filter=U | tr '\n' ' ')) : à rebaser" >&2
+          exit 2
+        fi
+        cat "$T/fusion.txt" >&2
+        echo "cliquet : la fusion de origin/$B a échoué : contrôle impossible" >&2
+        exit 2
+      fi
+      # Le script de la branche principale, pas celui de la MR.
+      git show "origin/$B:entretien/cliquet.py" > "$T/cliquet.py"
+      GARDE=()
+      # Une branche principale sans référence n'a rien à garder : la MR qui la pose est le premier relevé.
+      if git cat-file -e "origin/$B:entretien/comptes.json" 2> /dev/null; then
+        git show "origin/$B:entretien/comptes.json" > "$T/base.json"
+        GARDE=(--base "$T/base.json" --branche-principale "origin/$B")
+        # CI_MERGE_REQUEST_LABELS est figé à la création de la pipeline : un label posé après coup demande de la relancer.
+        case ",${CI_MERGE_REQUEST_LABELS:-}," in *,type::entretien,*) GARDE+=(--entretien) ;; esac
+      fi
+      python3 "$T/cliquet.py" ${GARDE[@]+"${GARDE[@]}"}
