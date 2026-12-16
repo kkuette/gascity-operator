@@ -1,4 +1,4 @@
-# The sessions' Pods: volume, user, owner
+# The sessions' Pods: volume, user, placement, owner
 
 This page comes from section 4 of [install.md](install.md) ("A Dolt and a city").
 
@@ -25,6 +25,12 @@ and no `remoteMatch`, `gc` creates no Pod and the operator passes nothing of wha
   `supervisor.env` with it: `gc` refuses it next to an explicit user. With an `fsGroup`, the operator also passes
   `GC_K8S_FS_GROUP_CHANGE_POLICY=OnRootMismatch` (the policy of the supervisor's Pod), for the reason given under
   "The city volume: access mode" below.
+- **The placement** (`GC_K8S_NODE_SELECTOR`, `GC_K8S_TOLERATIONS`). `sessions.k8s.nodeSelector` and
+  `sessions.k8s.tolerations`. Empty tolerations mean the supervisor's. An empty selector means the supervisor's
+  **only when the sessions' Pods must share its node**: they mount the city volume and it is `ReadWriteOnce`. With a
+  `ReadWriteMany` volume, or with `mountCityVolume: false`, an empty selector means none, and the sessions' Pods go
+  where the scheduler and the cluster's own rules (an admission policy, for one) put them; set
+  `sessions.k8s.nodeSelector` to pin them. Nothing is passed when nothing applies.
 - **The owner** (`GC_K8S_OWNER_REFERENCE`). The operator passes the `City` as the owner of every session Pod (its
   `apiVersion`, `kind`, `name` and `uid`; the reference is not a controller and does not block deletion). The owner
   is the `City` and not the supervisor's Pod, which is replaced at every restart and whose sessions must outlive it.

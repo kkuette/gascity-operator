@@ -127,7 +127,8 @@ kubectl -n example wait --for=condition=Ready doltcluster/main --timeout=5m
 ```
 
 `DoltCluster.spec` (all optional): `version` (default `2.6.0`), `image` (default `dolthub/dolt`), `storage.size`
-(default `20Gi`) and `storage.storageClassName` (**immutable**), `resources`, `maxConnections` (default 500).
+(default `20Gi`) and `storage.storageClassName` (**immutable**), `resources`, `maxConnections` (default 500),
+`nodeSelector` and `tolerations` (for the Dolt Pod).
 
 > **Limit of stage 1.** The Dolt server is the reference manifest of Gas City: the `root@%` account **without a
 > password**, which is the account the `gc` of v1.5.1 and `main` can use. A NetworkPolicy lets only the Pods of the
@@ -163,6 +164,7 @@ spec:
 | `sessions.provider` | `Hybrid` (default) or `K8s`; `remoteMatch`; `k8s.image`, `resources`, `prebaked`, `priorityClassName`, `imagePullSecrets` (see section 3; default the supervisor's) |
 | `sessions.k8s.mountCityVolume` | default `true`: the sessions' Pods mount the city's volume on `/workspace` (see [The sessions' Pods](session-pods.md)) |
 | `sessions.k8s.volumeMounts` | more claims for the sessions' Pods: `claimName`, `mountPath`, `subPath`, `readOnly` |
+| `sessions.k8s.nodeSelector`, `tolerations` | where the sessions' Pods run; empty tolerations mean the supervisor's, an empty selector means the supervisor's only with a `ReadWriteOnce` city volume (see [The sessions' Pods](session-pods.md)) |
 | `supervisor.api` | absent by default: the supervisor's API stays on the Pod's loopback. Set, it is opened to the listed peers (see "Letting another workload reach the city's API"): `allowMutations`, `verifyKeySecretRef`, `allowUnverified`, `peers`, `admitSessionPods`. `admitSessionPods` is off by default; true gives the supervisor `GC_K8S_API_URL` and admits `app=gc-agent` Pods of the namespace to port 8372, in addition to peers |
 | `network.networkPolicy` | default `true`: the operator makes the city's NetworkPolicies (see "NetworkPolicies") |
 | `network.egressAllowedCIDRs` | when set, limits what the city's Pods may connect to |
@@ -204,9 +206,9 @@ and in the session Pods.
 - **`ReadWriteOnce`**: the volume is attached to one node. The supervisor's Pod and every session Pod that mounts
   the city volume must run **on that node**; a session Pod that the scheduler places elsewhere stays in `ContainerCreating`
   (`Multi-Attach error` or `FailedAttachVolume` in its events; with a volume that is bound to a node, such as a
-  local-path one, the Pod follows the volume instead). Fine for a single-node cluster (k3s on one machine) or when you pin the
-  sessions to the supervisor's node with a `nodeSelector`; the operator has no field for the sessions' placement
-  (the `city.toml` has `[session.k8s]` for that).
+  local-path one, the Pod follows the volume instead). Fine for a single-node cluster (k3s on one machine) or when the
+  sessions run on the supervisor's node: with this access mode they take the supervisor's `nodeSelector` unless
+  `sessions.k8s` sets its own.
 - **`ReadWriteMany`**: Pods on any node may mount it. You need it as soon as sessions run on other nodes than the
   supervisor, and a `storageClassName` that provides it (NFS, CephFS and the like).
 
