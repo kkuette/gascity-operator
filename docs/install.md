@@ -127,7 +127,8 @@ kubectl -n example wait --for=condition=Ready doltcluster/main --timeout=5m
 ```
 
 `DoltCluster.spec` (all optional): `version` (default `2.6.0`), `image` (default `dolthub/dolt`), `storage.size`
-(default `20Gi`) and `storage.storageClassName` (**immutable**), `resources`, `maxConnections` (default 500).
+(default `20Gi`) and `storage.storageClassName` (**immutable**), `resources`, `maxConnections` (default 500),
+`nodeSelector` and `tolerations` (for the Dolt Pod).
 
 > **Limit of stage 1.** The Dolt server is the reference manifest of Gas City: the `root@%` account **without a
 > password**, which is the account the `gc` of v1.5.1 and `main` can use. A NetworkPolicy lets only the Pods of the
@@ -161,8 +162,9 @@ spec:
 | `supervisor.terminationGracePeriodSeconds` | default 60; the agent gives `gc` 10 s less to stop before it kills it |
 | `supervisor.identity` | `name` and `email` for git and Dolt commits (default `Gas City`, `gascity@localhost`) |
 | `sessions.provider` | `Hybrid` (default) or `K8s`; `remoteMatch`; `k8s.image`, `resources`, `prebaked`, `priorityClassName`, `imagePullSecrets` (see section 3; default the supervisor's) |
-| `sessions.k8s.mountCityVolume` | default `true`: the sessions' Pods mount the city's volume on `/workspace` (see "The sessions' Pods") |
+| `sessions.k8s.mountCityVolume` | default `true`: the sessions' Pods mount the city's volume on `/workspace` (see [The sessions' Pods](session-pods.md)) |
 | `sessions.k8s.volumeMounts` | more claims for the sessions' Pods: `claimName`, `mountPath`, `subPath`, `readOnly` |
+| `sessions.k8s.nodeSelector`, `tolerations` | where the sessions' Pods run; empty tolerations mean the supervisor's, an empty selector means the supervisor's only with a `ReadWriteOnce` city volume (see [The sessions' Pods](session-pods.md)) |
 | `supervisor.api` | absent by default: the supervisor's API stays on the Pod's loopback. Set, it is opened to the listed peers (see "Letting another workload reach the city's API"): `allowMutations`, `verifyKeySecretRef`, `allowUnverified`, `peers`, `admitSessionPods`. `admitSessionPods` is off by default; true gives the supervisor `GC_K8S_API_URL` and admits `app=gc-agent` Pods of the namespace to port 8372, in addition to peers |
 | `network.networkPolicy` | default `true`: the operator makes the city's NetworkPolicies (see "NetworkPolicies") |
 | `network.egressAllowedCIDRs` | when set, limits what the city's Pods may connect to |
@@ -177,37 +179,10 @@ stops the sessions' Pods, reads no Secret, writes in the city directory only to 
 the supervisor's Pod. What the sessions' Pods need to know goes to `gc` by environment variables (all of them
 `GC_K8S_*`, which `supervisor.env` may not set), and what Kubernetes can do by itself is left to it.
 
-### The sessions' Pods: volume, user, owner
+### The sessions' Pods
 
-This applies when sessions run as Pods (`sessions.provider: K8s`, or `Hybrid` with a `remoteMatch`). With `Hybrid`
-and no `remoteMatch`, `gc` creates no Pod and the operator passes nothing of what follows.
-
-- **The city's volume** (`GC_K8S_VOLUME_MOUNTS`). With `sessions.k8s.mountCityVolume: true` (the default) the
-  operator tells `gc` to mount the city's own claim (`data-<city>-0`) in every session Pod, on `/workspace`, at the
-  sub-directory of the city (`cities/<cityName>`). A volume mounted exactly on `/workspace` *holds the city* for
-  `gc`: it copies nothing into the Pod, and what a session writes under `/workspace` is what the supervisor reads
-  at `/gc/cities/<cityName>`. That is why it is the default: a session sees the city that the supervisor runs, and
-  not a copy that drifts. `false` keeps the copy that `gc` makes into an `emptyDir` of each Pod. Further claims
-  of your own go in `sessions.k8s.volumeMounts` (`claimName` of a claim that exists in the namespace, `mountPath`,
-  `subPath`, `readOnly`: the names of a Kubernetes volume mount); `gc` refuses a read-only volume on `/workspace`,
-  and so does the operator. `gc` also refuses a mount **below** `/workspace` when no volume holds the city there
-  (`mountCityVolume: false`) and the image is not `prebaked`: it would copy the city over the mount. The operator
-  refuses that too (`InvalidSpec`): mount the city volume, or set `sessions.k8s.prebaked`. `gc` checks the list again
-  when its provider starts, and refuses what the operator did not see (a mount on `/city-stage`, or on the default
-  Secret path `/tmp/claude-secret`): the cause is then in the supervisor's log, not in the status.
-- **The user** (`GC_K8S_RUN_AS_USER`, `GC_K8S_RUN_AS_GROUP`, `GC_K8S_FS_GROUP`). When the operator mounts a volume
-  in the sessions' Pods, they run as the user, group and `fsGroup` of the supervisor's Pod (from
-  `supervisor.podSecurityContext`, or the default 10001, of which the fields that are set are passed). Without
-  that, a volume that the two Pods share would not be writable on both sides. Do not set `LINUX_USERNAME` in
-  `supervisor.env` with it: `gc` refuses it next to an explicit user. With an `fsGroup`, the operator also passes
-  `GC_K8S_FS_GROUP_CHANGE_POLICY=OnRootMismatch` (the policy of the supervisor's Pod), for the reason given under
-  "The city volume: access mode" below.
-- **The owner** (`GC_K8S_OWNER_REFERENCE`). The operator passes the `City` as the owner of every session Pod (its
-  `apiVersion`, `kind`, `name` and `uid`; the reference is not a controller and does not block deletion). The owner
-  is the `City` and not the supervisor's Pod, which is replaced at every restart and whose sessions must outlive it.
-  Consequence: **deleting the `City` removes its sessions' Pods**, by Kubernetes' garbage collector, which the
-  operator does not help. A Pod that finishes (`Succeeded`, `Failed`) is not collected by this: its owner is alive,
-  and clearing finished Pods is `gc`'s own cleanup. A session Pod made before the owner was passed keeps none.
+Volume, user, placement and owner of the sessions' Pods are described in
+[session-pods.md](session-pods.md).
 
 ### The city directory at the sessions' path
 
@@ -231,9 +206,9 @@ and in the session Pods.
 - **`ReadWriteOnce`**: the volume is attached to one node. The supervisor's Pod and every session Pod that mounts
   the city volume must run **on that node**; a session Pod that the scheduler places elsewhere stays in `ContainerCreating`
   (`Multi-Attach error` or `FailedAttachVolume` in its events; with a volume that is bound to a node, such as a
-  local-path one, the Pod follows the volume instead). Fine for a single-node cluster (k3s on one machine) or when you pin the
-  sessions to the supervisor's node with a `nodeSelector`; the operator has no field for the sessions' placement
-  (the `city.toml` has `[session.k8s]` for that).
+  local-path one, the Pod follows the volume instead). Fine for a single-node cluster (k3s on one machine) or when the
+  sessions run on the supervisor's node: with this access mode they take the supervisor's `nodeSelector` unless
+  `sessions.k8s` sets its own.
 - **`ReadWriteMany`**: Pods on any node may mount it. You need it as soon as sessions run on other nodes than the
   supervisor, and a `storageClassName` that provides it (NFS, CephFS and the like).
 
@@ -287,8 +262,8 @@ The sessions' Pods need no shared cache to load packs either, and the city must 
 cache is in the Pod, built from the binary there, which is why the two rules above are enough for loading packs.
 
 **Skills in the sessions' Pods.** With a recent `gc` (one that knows those copies), when the runtime says the
-session sees the city root through a shared volume (the Kubernetes runtime with `mountCityVolume: true`, see "The
-sessions' Pods: volume, user, owner" above), `gc` copies each skill tree into the city's skills folder instead of
+session sees the city root through a shared volume (the Kubernetes runtime with `mountCityVolume: true`, see [The
+sessions' Pods](session-pods.md)), `gc` copies each skill tree into the city's skills folder instead of
 placing a link into its cache. Each entry of the folder is then a directory holding its `SKILL.md`, with no link
 underneath; the supervisor's pack cache does not exist in the Pod and is not needed. Dangling links left by an
 older `gc` are replaced by copies at supervisor start. A skill added to the pack arrives when the configuration

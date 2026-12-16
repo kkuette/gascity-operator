@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,8 @@ const (
 	envFSGroup        = "GC_K8S_FS_GROUP"
 	// envFSGroupChangePolicy is not in any upstream gc yet; see docs/install.md.
 	envFSGroupChangePolicy = "GC_K8S_FS_GROUP_CHANGE_POLICY"
+	envNodeSelector        = "GC_K8S_NODE_SELECTOR"
+	envTolerations         = "GC_K8S_TOLERATIONS"
 )
 
 // citiesDir is the directory of the city volume that holds the city
@@ -137,6 +140,39 @@ func sessionOwnerEnv(c *gascityv1alpha1.City) []corev1.EnvVar {
 	return []corev1.EnvVar{{Name: envOwnerReference, Value: string(b)}}
 }
 
+// sessionsShareOneNode tells whether the sessions' Pods can only run where the
+// supervisor is: they mount the city volume and it is not ReadWriteMany.
+func sessionsShareOneNode(c *gascityv1alpha1.City) bool {
+	return mountsCityVolume(c) && !slices.Contains(c.Spec.Supervisor.Storage.AccessModes, corev1.ReadWriteMany)
+}
+
+// sessionSchedulingEnv places the sessions' Pods: spec.sessions.k8s's node
+// selector and tolerations. Empty tolerations mean the supervisor's. An empty
+// node selector means the supervisor's only when the Pods must share its node
+// (sessionsShareOneNode): with a ReadWriteMany volume, or without the city
+// volume, the sessions are left to the scheduler and to the cluster's own
+// placement rules, which a selector they never asked for would override.
+func sessionSchedulingEnv(c *gascityv1alpha1.City) []corev1.EnvVar {
+	sel := c.Spec.Sessions.K8s.NodeSelector
+	if len(sel) == 0 && sessionsShareOneNode(c) {
+		sel = c.Spec.Supervisor.NodeSelector
+	}
+	tol := c.Spec.Sessions.K8s.Tolerations
+	if len(tol) == 0 {
+		tol = c.Spec.Supervisor.Tolerations
+	}
+	var env []corev1.EnvVar
+	if len(sel) > 0 {
+		b, _ := json.Marshal(sel)
+		env = append(env, corev1.EnvVar{Name: envNodeSelector, Value: string(b)})
+	}
+	if len(tol) > 0 {
+		b, _ := json.Marshal(tol)
+		env = append(env, corev1.EnvVar{Name: envTolerations, Value: string(b)})
+	}
+	return env
+}
+
 // sessionPodsEnv is what only matters when gc creates Pods for sessions.
 func sessionPodsEnv(c *gascityv1alpha1.City) []corev1.EnvVar {
 	if !sessionsInPods(c) {
@@ -148,6 +184,7 @@ func sessionPodsEnv(c *gascityv1alpha1.City) []corev1.EnvVar {
 		env = append(env, corev1.EnvVar{Name: envVolumeMounts, Value: string(b)})
 		env = append(env, sessionIdentityEnv(c)...)
 	}
+	env = append(env, sessionSchedulingEnv(c)...)
 	return append(env, sessionOwnerEnv(c)...)
 }
 
